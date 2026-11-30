@@ -23,7 +23,7 @@ env:
 
 jobs:
   fdroid-ci:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository (exact PR head or push)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -203,6 +203,9 @@ jobs:
           set -euo pipefail
           cd "$TMP_META_DIR"
           fdroid build --verbose --no-tarball "$APPID"
+          # fdroid build exits 0 on a failed Gradle build (seen: Maven Central 429); fail here,
+          # not in the reproducibility job that finds no APK to compare.
+          ls unsigned/*.apk >/dev/null 2>&1 || { echo "::error::fdroid build produced no APK, see the Gradle output above"; exit 1; }
 
       - name: Generate CI keystore and wire it into config.yml
         run: |

@@ -45,6 +45,11 @@
     <string name="adb_vuln_update_button">Check for updates</string>
     <string name="adb_vuln_continue_button">I understand, continue anyway</string>
 
+    <!-- Shown when the app leaves the foreground while an acquisition runs -->
+    <string name="notification_channel_scan_in_background">Acquisition in progress</string>
+    <string name="scan_in_background_title">Keep Bugbane open</string>
+    <string name="scan_in_background_text">An acquisition is running. In the background, or with the screen off, it is much slower and the connection can drop. Tap to return to Bugbane and keep the screen on until it finishes.</string>
+
     <!-- Ongoing notification: wireless debugging is on and the device is unpatched -->
     <string name="notification_channel_adb_exposure">Wireless debugging exposure</string>
     <string name="adb_exposure_notification_title">Turn off Wireless Debugging</string>
@@ -84,12 +89,11 @@
     <string name="step_packages_paths">Locating app files</string>
     <string name="step_packages_apk">Checking %1$s (%2$d of %3$d)</string>
     <string name="step_packages_copying">Copying suspicious app %1$s</string>
+    <string name="step_packages_copying_app">Copying app %1$s</string>
     <string name="step_dumpsys_service">Collecting the state of %1$s</string>
     <string name="step_logcat_current">Copying the system log</string>
     <string name="step_logcat_old">Copying the system log from before the last reboot</string>
     <string name="step_files_listing">Listing files in %1$s</string>
-    <string name="step_files_collecting">Listing all files on the device</string>
-    <string name="step_files_pulling">Copying the file list</string>
     <string name="scan_acquisition_failed_message">Warning: Acquisition is incomplete.\nYou can find it in the Acquisitions screen.\nFailed modules: %1$s</string>
     <string name="scan_acquisition_failed_rescan">Perform another acquisition</string>
     <string name="scan_acquisition_low_space_message">Skipped, not enough free space: %1$s</string>
@@ -428,6 +432,9 @@
     <string name="remote_qr_scanned">QR code %1$d of %2$d scanned</string>
     <string name="remote_wifi_pairing_failed">Pairing failed. Turn Wireless debugging off and on again on the other device, then retry.</string>
     <string name="remote_connected_title">Device connected</string>
+    <string name="scan_advanced_options">Advanced options</string>
+    <string name="scan_copy_all_apks">Copy every third-party app</string>
+    <string name="scan_copy_all_apks_desc">Larger and slower acquisition. Otherwise only the apps the analysis flags are copied.</string>
     <string name="remote_connected_unknown_device">Unknown device</string>
     <string name="remote_connected_android">Android %1$s</string>
     <string name="remote_connected_patch">Security patch: %1$s</string>

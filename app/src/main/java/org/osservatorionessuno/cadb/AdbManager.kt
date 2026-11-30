@@ -341,6 +341,7 @@ class AdbManager(applicationContext: Context) {
 
     fun runQuickForensics(
         baseDir: File,
+        copyAllApks: Boolean,
         listener: AcquisitionRunner.ProgressListener
     ) {
         if (this.isQuickForensicsRunning) {
@@ -357,7 +358,7 @@ class AdbManager(applicationContext: Context) {
         qfFuture = executor.submit(Runnable {
             try {
                 val out = AcquisitionRunner()
-                    .run(this.appContext!!, adbConnectionManager, baseDir, listener, transport, _remoteDevice.value)
+                    .run(this.appContext!!, adbConnectionManager, baseDir, listener, transport, _remoteDevice.value, copyAllApks)
                 if (qfCancelled.get()) {
                     commandOutput.postValue("QuickForensics cancelled")
                     _adbState.value = AdbState.ConnectedIdle

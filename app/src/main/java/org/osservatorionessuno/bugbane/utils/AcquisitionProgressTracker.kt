@@ -97,7 +97,7 @@ object AcquisitionProgressTracker {
 
     private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun start(context: Context, adbManager: AdbManager, baseDir: File) {
+    fun start(context: Context, adbManager: AdbManager, baseDir: File, copyAllApks: Boolean = false) {
         val appContext = context.applicationContext
         _modules.value = AcquisitionRunner.MODULE_NAMES.map { ModuleProgress(it) }
         _completedModules.value = 0
@@ -106,7 +106,7 @@ object AcquisitionProgressTracker {
         _failedModules.value = null
         _skippedForSpace.value = null
 
-        adbManager.runQuickForensics(baseDir, object : AcquisitionRunner.ProgressListener {
+        adbManager.runQuickForensics(baseDir, copyAllApks, object : AcquisitionRunner.ProgressListener {
             override fun onModuleStart(name: String, completed: Int, total: Int) {
                 _totalModules.value = total
                 _modules.update { list ->
@@ -164,6 +164,7 @@ object AcquisitionProgressTracker {
 
             override fun onFinished(cancelled: Boolean, output: File?) {
                 HotspotManager.stop()
+                ScanInBackgroundNotifier.clear(appContext as android.app.Application)
                 if (cancelled || output == null) return
                 val failed = _modules.value
                     .filter { it.status == ModuleScanStatus.Error }

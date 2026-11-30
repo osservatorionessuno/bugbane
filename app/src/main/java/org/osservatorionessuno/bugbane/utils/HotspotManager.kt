@@ -123,9 +123,6 @@ object HotspotManager {
                 val clients = group.clientList.size
                 if (current is HotspotState.Starting) {
                     Log.i(TAG, "group ${group.networkName} up on ${group.`interface`} at ${group.frequency} MHz")
-                    // Keep the radio out of power save while the target streams to us.
-                    wifiLock = (appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TAG).apply { acquire() }
                     _state.value = HotspotState.Active(group.networkName, group.passphrase, wifiDirect = true, clients = clients, frequencyMhz = group.frequency)
                 } else if (current is HotspotState.Active && current.wifiDirect && current.clients != clients) {
                     Log.d(TAG, "group has $clients client(s)")
@@ -200,11 +197,7 @@ object HotspotManager {
         clear()
     }
 
-    private var wifiLock: WifiManager.WifiLock? = null
-
     private fun clear() {
-        wifiLock?.let { if (it.isHeld) it.release() }
-        wifiLock = null
         _state.value = HotspotState.Inactive
     }
 

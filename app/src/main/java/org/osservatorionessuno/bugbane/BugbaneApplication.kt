@@ -7,8 +7,14 @@ import org.acra.config.mailSenderConfiguration
 import org.acra.config.notificationConfiguration
 import org.acra.data.StringFormat
 import org.acra.ktx.initAcra
+import org.osservatorionessuno.bugbane.utils.ScanInBackgroundNotifier
 
 class BugbaneApplication : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+        ScanInBackgroundNotifier.install(this)
+    }
 
     // ACRA is initialized here rather than in onCreate so crashes during
     // ContentProvider startup (androidx.startup, WorkManager) are reported.

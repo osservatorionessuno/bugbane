@@ -23,7 +23,7 @@ class AdbShell(
     // stay quiet for a while (find over /proc, pm dump: 30-45 s seen over Wi-Fi).
     private val timeoutMs: Long = 5 * 60_000L,
     private val inactivityMs: Long = 90_000L
-) {
+) : ShellExec {
     companion object {
         private const val RETRIES = 1
         private const val READ_BUFFER_SIZE = 1 shl 20
@@ -64,11 +64,11 @@ class AdbShell(
         temp.delete()
     }
 
-    fun execToStream(command: String, output: OutputStream) {
+    override fun execToStream(command: String, output: OutputStream) {
         execInternal(command, output)
     }
 
-    fun execForEachLine(command: String, onLine: (String) -> Unit) {
+    override fun execForEachLine(command: String, onLine: (String) -> Unit) {
         LineDispatchOutputStream(onLine).use { output ->
             execInternal(command, output)
         }

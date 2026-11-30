@@ -39,7 +39,9 @@ the QR through its virtual-scene camera — the host decodes the QR from A's scr
 
 | file | role |
 |------|------|
-| `analyst.sh` | orchestrator for the two devices (Maestro `--device`), QR relay, export verification |
+| `analyst.sh` | orchestrator for the two devices (Maestro `--device`), QR relay, export verification, the target's sleep |
+| `check_log.py` | reads `command.log` from the export: no command may write on the target (`--no-writes`); the packages module stayed batched (`--budget`); per-module command counts and durations go to the job summary |
+| `diff_packages.py` | pulls every APK the app parsed on the target through the harness's own adb and recomputes digests, tracked entries and signer certificates (`apksigner`); the host-side parse is the oracle for the remote one |
 | `maestro/analyst-onboard.yaml` | analyst onboarding: role slide, PIN-gated password, home |
 | `maestro/analyst-wifi.yaml` | wizard → Wi-Fi → group up → pairing QR on screen |
 | `maestro/target-wireless-qr.yaml` | target: Wireless debugging on, QR scanner open |
@@ -47,6 +49,17 @@ the QR through its virtual-scene camera — the host decodes the QR from A's scr
 
 `verify_export.py --transport wifi_direct` additionally asserts the index records the
 acquired device and the `DIRECT-bb-bugbane-…` network it was reached through.
+
+The target's screen is turned off as soon as the first module runs, so every analyst run
+acquires a sleeping phone.
+
+The one write on the target the checks allow is the bugreport module deleting the report
+`bugreportz` itself wrote under the shell user's files, which would otherwise stay behind.
+
+Not automated: radio power save, USB suspend and the 5 GHz/2.4 GHz behaviour only exist on
+phones. That needs a self-hosted runner with two phones: control adb over USB to both, the
+app on Wi-Fi Direct or on the USB transport, with the target's USB debugging authorisation
+given once by hand. The same `check_log.py` and `diff_packages.py` apply unchanged.
 
 ```sh
 # two booted emulators; the target with -camera-back virtualscene

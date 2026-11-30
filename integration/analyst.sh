@@ -11,7 +11,10 @@
 #   - B never joins the group (it's already on the same virtual network).
 #
 # Usage: analyst.sh <serial-A> <serial-B> <apk> [suspicious-fixture-apk]
-# Needs: adb, maestro, zbarimg, qrencode, python3 (+ integration/requirements.txt).
+# Needs: adb, maestro, zbarimg, qrencode, apksigner, python3 (+ integration/requirements.txt).
+#
+# The target sleeps for the whole acquisition (screen off once the first module runs), as
+# a phone in a pocket does.
 set -uo pipefail
 
 A="${1:?usage: analyst.sh <serial-A> <serial-B> <apk> [fixture-apk]}"
@@ -51,6 +54,43 @@ flow() {  # <serial> <flow-file> [maestro args...]
   [ "$rc" -eq 0 ] || echo "FLOW FAILED: $f on $serial (rc=$rc)"
   return $rc
 }
+
+# The analyst's Wi-Fi Direct group must not share the virtual access point's channel
+# (2437 MHz): when it did, the analyst's station never received one mDNS response from
+# the target (runs 205, 214, 216, 217); on 2412 or 2462 MHz discovery worked at once. Pin
+# the group's operating channel to 1 in the supplicant, which needs root on the analyst.
+# adb root restarts adbd, so this runs before the logcat streams below are started.
+adb -s "$A" wait-for-device
+if adb -s "$A" root >/dev/null 2>&1; then
+  sleep 3; adb -s "$A" wait-for-device
+  adb -s "$A" shell 'ls /vendor/bin/hw/wpa_cli /system/bin/wpa_cli 2>&1; ls -la /data/vendor/wifi/wpa/ 2>&1' | tr -d '\r' | sed 's/^/  /'
+  WPA=$(adb -s "$A" shell 'ls /vendor/bin/hw/wpa_cli /system/bin/wpa_cli 2>/dev/null | head -1' | tr -d '\r')
+  pinned=""
+  if [ -n "$WPA" ]; then
+    for kv in "p2p_oper_reg_class 81" "p2p_oper_channel 1"; do
+      out=$(adb -s "$A" shell "$WPA -g @android:wpa_wlan0 set $kv" 2>&1 | tr -d '\r' | tail -1)
+      echo "wpa_cli set $kv: $out"; echo "$out" | grep -q "^OK" && pinned=1
+    done
+  fi
+  CONF=/data/vendor/wifi/wpa/p2p_supplicant.conf
+  if [ -z "$pinned" ] && ! adb -s "$A" shell "test -f $CONF"; then
+    # The supplicant writes its P2P config the first time P2P is initialised: the Wi-Fi
+    # Direct settings page does that.
+    adb -s "$A" shell 'am start -n com.android.settings/.Settings\$WifiP2pSettingsActivity' >/dev/null 2>&1; sleep 6
+    adb -s "$A" shell 'input keyevent KEYCODE_HOME' >/dev/null 2>&1
+    adb -s "$A" shell 'find /data/vendor/wifi -type f 2>/dev/null' | tr -d '\r' | sed 's/^/  /'
+  fi
+  if [ -z "$pinned" ] && adb -s "$A" shell "test -f $CONF"; then
+    # The supplicant re-reads its config when Wi-Fi restarts.
+    adb -s "$A" shell "grep -q p2p_oper_channel $CONF || printf 'p2p_oper_reg_class=81\np2p_oper_channel=1\n' >> $CONF"
+    adb -s "$A" shell 'svc wifi disable; sleep 3; svc wifi enable'; sleep 10
+    echo "group channel pinned through $CONF: $(adb -s "$A" shell "grep -c p2p_oper_channel $CONF" | tr -d '\r') line(s)"
+  elif [ -z "$pinned" ]; then
+    echo "group channel not pinned: no wpa_cli and no $CONF"
+  fi
+else
+  echo "no root on $A: group channel left to the supplicant"
+fi
 
 for s in "$A" "$B"; do
   adb -s "$s" wait-for-device
@@ -97,6 +137,10 @@ fi
 adb -s "$B" shell settings put global development_settings_enabled 1
 adb -s "$B" shell settings put global verifier_verify_adb_installs 0 || true
 [ -n "$FIXTURE" ] && adb -s "$B" install -r -g "$FIXTURE"
+# bugbane itself is the second sideloaded package: a real-world APK with assets and
+# native libraries for the differential check of the remote parser.
+adb -s "$B" install -r -g "$APK"
+SIDELOADED="$PKG${FIXTURE:+,$SUSPICIOUS_APPID}"
 adb -s "$B" shell 'mkdir -p /data/local/tmp/wd && echo planted > /data/local/tmp/wd/pred.so' || true
 
 unlock_a
@@ -134,6 +178,8 @@ echo "A reaches B"
 # Restartable (clears app state): one retry absorbs a transient dialog or a slow start.
 unlock_a; flow "$A" analyst-onboard.yaml || { unlock_a; flow "$A" analyst-onboard.yaml; } || exit 1
 unlock_a; flow "$A" analyst-wifi.yaml || exit 1
+echo "group: $(adb -s "$A" logcat -d 2>/dev/null | grep -o 'HotspotManager: group .* up on .* at [0-9]* MHz' | tail -1)"
+for s in "$A" "$B"; do echo "station $s: $(adb -s "$s" shell dumpsys wifi 2>/dev/null | grep -o -m1 'mFrequency=[0-9]*\|Frequency: [0-9]*' | head -1)"; done
 
 # The pairing QR is on A's screen: decode it, re-encode it, hang it on B's camera wall.
 adb -s "$A" exec-out screencap -p > "$ART/pairing-qr.png"
@@ -175,6 +221,15 @@ for attempt in 1 2 3 4; do
 done
 [ -n "$paired" ] || { echo "ANALYST NEVER LEFT THE QR STEP"; exit 1; }
 
+# Once the acquisition runs (A's log shows the first module), the target goes dark.
+inject() {
+  until grep -q "AcquisitionRunner: Running module" "$ART/logcat-$A.txt"; do sleep 2; done
+  adb -s "$B" shell input keyevent KEYCODE_SLEEP
+  echo "target screen off during the acquisition"
+}
+inject &
+LOGCAT_PIDS+=($!)
+
 # A pairs and connects on its own once B advertises, then shows the device to confirm.
 unlock_a; flow "$A" analyst-export.yaml || exit 1
 
@@ -192,7 +247,11 @@ adb -s "$A" pull "/sdcard/Download/$NAME" "$ART/$NAME"
 # The acquired device is B. Maestro removes its driver from B when B's flow ends, so
 # the only sideloaded package left is the fixture.
 python3 "$DIR/verify_export.py" "$ART/$NAME" "$PASSPHRASE" ${FIXTURE:+"$SUSPICIOUS_APPID"} \
-  --sideloaded "${FIXTURE:+$SUSPICIOUS_APPID}" --transport wifi_direct || exit 1
+  --sideloaded "$SIDELOADED" --transport wifi_direct || exit 1
+# Nothing was written on the target; packages stayed batched; what the app parsed on the
+# target matches the APKs pulled here.
+python3 "$DIR/check_log.py" "$ART/$NAME" "$PASSPHRASE" --no-writes --budget || exit 1
+python3 "$DIR/diff_packages.py" "$ART/$NAME" "$PASSPHRASE" --serial "$B" --min 2 || exit 1
 
 cp "$(dirname "$DIR")/app/src/main/assets/bundled-indicators/indicators.json" "$ART/indicators.stix2"
 python3 "$DIR/mvt_crosscheck.py" "$ART/$NAME" "$PASSPHRASE" -i "$ART/indicators.stix2" -e "/data/local/tmp/wd/pred.so" || exit 1
