@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -205,6 +208,8 @@ fun ScanScreen() {
     // acquisition would encrypt to a dead public key and be unreadable, so block it
     // and offer recovery instead.
     var identityLost by remember { mutableStateOf(false) }
+    // Per acquisition, never remembered: an analyst decides it for each case.
+    var copyAllApks by remember { mutableStateOf(false) }
 
     fun startAcquisition() {
         if (AcquisitionIdentityVault.isIdentityInvalidatedByLockRemoval(context)) {
@@ -214,7 +219,7 @@ fun ScanScreen() {
         if (isAnalyst && !remoteConnected) {
             context.startActivity(Intent(context, RemoteScanActivity::class.java))
         } else {
-            AcquisitionProgressTracker.start(context, adbManager, File(context.filesDir, "acquisitions"))
+            AcquisitionProgressTracker.start(context, adbManager, File(context.filesDir, "acquisitions"), copyAllApks)
         }
     }
 
@@ -413,6 +418,8 @@ fun ScanScreen() {
                     ConnectedDeviceCard(
                         device = remoteDevice.value!!,
                         transport = adbManager.transport,
+                        copyAllApks = copyAllApks,
+                        onCopyAllApksChange = { copyAllApks = it },
                         onDisconnect = {
                             scope.launch(Dispatchers.IO) { adbManager.disconnect(); HotspotManager.stop() }
                         },
@@ -595,6 +602,8 @@ fun ScanScreen() {
 private fun ConnectedDeviceCard(
     device: DeviceInfo,
     transport: AcquisitionTransport,
+    copyAllApks: Boolean,
+    onCopyAllApksChange: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -627,6 +636,30 @@ private fun ConnectedDeviceCard(
                 Text(stringResource(R.string.remote_connected_imei, it.joinToString(", ")), style = MaterialTheme.typography.bodyLarge)
             }
             device.androidId?.let { Text(stringResource(R.string.remote_connected_android_id, it), style = MaterialTheme.typography.bodyLarge) }
+            var advanced by remember { mutableStateOf(copyAllApks) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { advanced = !advanced }
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.scan_advanced_options), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Icon(if (advanced) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
+            }
+            if (advanced) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.scan_copy_all_apks), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(R.string.scan_copy_all_apks_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                    Switch(checked = copyAllApks, onCheckedChange = onCopyAllApksChange)
+                }
+            }
             Text(
                 stringResource(R.string.remote_connected_description),
                 style = MaterialTheme.typography.bodyMedium,

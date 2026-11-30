@@ -154,6 +154,7 @@ class AcquisitionRunner(
         listener: ProgressListener? = null,
         transport: AcquisitionTransport? = null,
         knownDevice: DeviceInfo? = null,
+        copyAllApks: Boolean = false,
     ): File {
         if (!baseOutputDir.exists() && !baseOutputDir.mkdirs()) {
             throw IOException("Unable to create base output directory: $baseOutputDir")
@@ -171,11 +172,8 @@ class AcquisitionRunner(
         // Records every shell command and file transfer until the run ends.
         manager.commandLog = log
         manager.remoteTarget = transport?.type != AcquisitionTransport.LOCAL
-        // Parsing an APK on the device costs five shell round trips and four reads of the file,
-        // ~2 s over USB and ~4.5 s over Wi-Fi measured; pulling it is one transfer at ~12 MB/s
-        // (USB) or ~5 MB/s (5 GHz Wi-Fi). Both break even near 20 MB: pull below, parse the
-        // rest remotely.
-        manager.pullApkBelowBytes = if (transport?.type == null || transport.type == AcquisitionTransport.LOCAL) 0L else 24L shl 20
+        manager.copyAllApks = copyAllApks
+        if (copyAllApks) log.info("Copying every third-party APK: option set for this acquisition")
         log.info("Bugbane version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, ${BuildConfig.FLAVOR} ${BuildConfig.BUILD_TYPE})")
         runCatching { log.info("Bugbane build: ${appBuild(context)}") }
             .onFailure { log.warning("Bugbane build details unavailable: ${it.describe()}") }
@@ -189,10 +187,12 @@ class AcquisitionRunner(
         // The dir once the index is written; null on setup failure so the UI never
         // navigates into an unreadable acquisition.
         var output: File? = null
-        // Another person's device must not doze mid-run: a sleeping target can power-save
-        // its radio or USB port. One shell stream wakes it every 10 s for the whole run; no
-        // setting is changed, and the loop dies with the connection, so nothing lingers.
-        val keepAwake = if (transport?.type != AcquisitionTransport.LOCAL) runCatching {
+        // A target on battery with its screen off runs CPU work 4 to 200 times slower (a 12 s
+        // gzip took 44 min on a Pixel 4a); the link itself survives sleep fine. Over USB the host
+        // powers it and it stays fast. Over Wi-Fi one shell stream wakes the screen every 10 s;
+        // no setting is changed and the loop dies with the connection.
+        val onBattery = transport?.type == AcquisitionTransport.WIFI_DIRECT || transport?.type == AcquisitionTransport.WIFI_HOTSPOT
+        val keepAwake = if (onBattery) runCatching {
             manager.openStream("shell:while :; do input keyevent KEYCODE_WAKEUP; sleep 10; done")
                 .also { log.info("Keeping the target awake with KEYCODE_WAKEUP every 10 s for the whole run") }
         }.onFailure { log.warning("Could not start keeping the target awake: ${it.describe()}") }.getOrNull() else null
@@ -263,6 +263,7 @@ class AcquisitionRunner(
                 adbHostPublicKey = adbHostKey,
                 device = device,
                 transport = transport,
+                copyAllApks = copyAllApks,
             )
 
             // Encrypting needs only the public acquisition identity, so it never
@@ -443,6 +444,7 @@ class AcquisitionRunner(
             // so the UI never hangs in the scanning state.
             manager.commandLog = null
             manager.remoteTarget = true
+            manager.copyAllApks = false
             Log.i(TAG, "Acquisition finished in ${acquisitionDir.absolutePath}")
             listener?.onFinished(cancelled, output)
         }

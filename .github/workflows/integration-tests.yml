@@ -187,8 +187,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
         with:
+          # build-tools for apksigner, the host-side oracle of diff_packages.py.
           packages: |
-            platform-tools emulator ${{ env.IMAGE }}
+            platform-tools emulator build-tools;35.0.0 ${{ env.IMAGE }}
 
       - name: Install Maestro + host dependencies
         run: |

@@ -49,6 +49,8 @@ data class AcquisitionIndex(
     // User label; the UI falls back to the device label, then the uuid.
     val name: String? = null,
     val transport: AcquisitionTransport? = null,
+    // Every third-party APK was copied, not only the flagged ones.
+    val copyAllApks: Boolean = false,
 ) {
     fun displayName(dir: File): String = name ?: device?.label ?: dir.name
 
@@ -75,6 +77,7 @@ data class AcquisitionIndex(
         device?.let { root.put("device", it.toJsonObject()) }
         name?.let { root.put("name", it) }
         transport?.let { root.put("transport", it.toJsonObject()) }
+        if (copyAllApks) root.put("copy_all_apks", true)
         return root
     }
 
@@ -130,6 +133,7 @@ data class AcquisitionIndex(
                 device = root.optJSONObject("device")?.let { DeviceInfo.fromJsonObject(it) },
                 name = root.optString("name").ifBlank { null },
                 transport = root.optJSONObject("transport")?.let { AcquisitionTransport.fromJsonObject(it) },
+                copyAllApks = root.optBoolean("copy_all_apks", false),
             )
         }
 

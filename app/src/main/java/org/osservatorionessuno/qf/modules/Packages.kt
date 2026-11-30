@@ -8,9 +8,9 @@ import org.osservatorionessuno.qf.Module
 import org.osservatorionessuno.cadb.AdbShell
 import org.osservatorionessuno.cadb.AdbSync
 import org.osservatorionessuno.cadb.AdbConnectionManager
+import org.osservatorionessuno.cadb.ShellExec
 import org.osservatorionessuno.libmvt.android.parsers.APKParser
 import org.osservatorionessuno.libmvt.android.parsers.CertificateParser
-import org.osservatorionessuno.libmvt.android.parsers.RemoteAPKParser
 import org.osservatorionessuno.libmvt.common.Utils
 import org.osservatorionessuno.qf.ArtifactJson
 import org.osservatorionessuno.qf.rethrowIfCancelled
@@ -34,12 +34,9 @@ class Packages : Module {
         private val HEX = Regex("[0-9a-f]+")
         // Packages per batched `pm path` exec, to bound single-command output and runtime.
         private const val PM_PATH_BATCH = 50
+        // Packages per batched remote exec: one for the sums, one for lists, signers and manifests.
+        private const val APK_BATCH = 20
         private val HASH_ALGORITHMS = listOf("MD5", "SHA-1", "SHA-256", "SHA-512")
-        /**
-         * When true, always parse via [RemoteAPKParser] even if the APK is readable locally.
-         * Debug only — leave false in production.
-         */
-        const val FORCE_REMOTE_APK_PARSER = false
     }
 
     // Data class to hold package info
@@ -65,7 +62,7 @@ class Packages : Module {
         var infiles: List<String>,
     )
 
-    private data class FileHashes(
+    internal data class FileHashes(
         val md5: String,
         val sha1: String,
         val sha256: String,
@@ -104,14 +101,13 @@ class Packages : Module {
      * Resolve APK paths for [packageNames] with batched `pm path` loops instead of
      * one exec per package.
      */
-    private fun collectPackagePaths(shell: AdbShell, packageNames: List<String>): Map<String, List<String>> {
+    internal fun collectPackagePaths(shell: ShellExec, packageNames: List<String>): Map<String, List<String>> {
         val paths = HashMap<String, LinkedHashSet<String>>()
         for (batch in packageNames.chunked(PM_PATH_BATCH)) {
             val names = batch.joinToString(" ") { "'$it'" }
             var current: LinkedHashSet<String>? = null
             runCatching {
-                // Sizes ride along (SIZE:<bytes> <path>), to decide pull versus remote parse.
-                shell.execForEachLine("for p in $names; do echo \"PKG:\$p\"; pm path \"\$p\" | while read l; do echo \"\$l\"; stat -c 'SIZE:%s %n' \"\${l#package:}\" 2>/dev/null; done; done") { line ->
+                shell.execForEachLine("for p in $names; do echo \"PKG:\$p\"; pm path \"\$p\"; done") { line ->
                     val trimmed = line.trim()
                     when {
                         // exec retries re-stream the same lines: the per-package set dedups paths
@@ -119,10 +115,6 @@ class Packages : Module {
                             current = paths.getOrPut(trimmed.removePrefix("PKG:")) { LinkedHashSet() }
                         trimmed.startsWith("package:") ->
                             current?.add(trimmed.removePrefix("package:"))
-                        trimmed.startsWith("SIZE:") -> {
-                            val (size, path) = trimmed.removePrefix("SIZE:").split(" ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                            size.toLongOrNull()?.let { apkSizes[path] = it }
-                        }
                     }
                 }
             }.rethrowIfCancelled().onFailure { Log.w(TAG, "pm path batch failed: ${it.message}") }
@@ -163,35 +155,30 @@ class Packages : Module {
         return FileHashes(md5, sha1, sha256, sha512)
     }
 
-    /** Fallback: all four sums in one exec, matched to fields by digest length. */
-    private fun hashFileRemotely(shell: AdbShell, path: String, log: AcquisitionLog): FileHashes {
-        var md5 = ""
-        var sha1 = ""
-        var sha256 = ""
-        var sha512 = ""
+    /** All four sums of every path in one exec, matched to fields by digest length. A path that yielded none is absent. */
+    internal fun hashFilesRemotely(shell: ShellExec, paths: List<String>, log: AcquisitionLog): Map<String, FileHashes> {
+        if (paths.isEmpty()) return emptyMap()
+        val sums = HashMap<String, HashMap<Int, String>>()
+        var current: HashMap<Int, String>? = null
         runCatching {
-            val quoted = Utils.shQuote(path)
-            shell.execForEachLine("md5sum $quoted; sha1sum $quoted; sha256sum $quoted; sha512sum $quoted") { line ->
-                val token = line.trim().split(WHITESPACE, 2).firstOrNull().orEmpty()
-                if (token.matches(HEX)) when (token.length) {
-                    32 -> md5 = token
-                    40 -> sha1 = token
-                    64 -> sha256 = token
-                    128 -> sha512 = token
+            val quoted = paths.joinToString(" ") { Utils.shQuote(it) }
+            shell.execForEachLine("for f in $quoted; do echo \"F:\$f\"; md5sum \"\$f\"; sha1sum \"\$f\"; sha256sum \"\$f\"; sha512sum \"\$f\"; done") { line ->
+                val trimmed = line.trim()
+                if (trimmed.startsWith("F:")) {
+                    current = sums.getOrPut(trimmed.removePrefix("F:")) { HashMap() }
+                } else {
+                    val token = trimmed.split(WHITESPACE, 2).firstOrNull().orEmpty()
+                    if (token.matches(HEX)) current?.put(token.length, token)
                 }
             }
-        }.rethrowIfCancelled().onFailure { log.warning("Remote hashing failed for $path: ${it.message}") }
-        if (md5.isEmpty() && sha1.isEmpty() && sha256.isEmpty() && sha512.isEmpty()) {
-            log.warning("Remote hashing produced no digests for $path")
+        }.rethrowIfCancelled().onFailure { log.warning("Remote hashing failed: ${it.message}") }
+        return sums.filterValues { it.isNotEmpty() }.mapValues { (_, found) ->
+            FileHashes(found[32].orEmpty(), found[40].orEmpty(), found[64].orEmpty(), found[128].orEmpty())
         }
-        return FileHashes(md5, sha1, sha256, sha512)
     }
 
     // APKs whose copy into the archive broke off; the partial file stays, the module reports it.
     private val copyFailures = mutableListOf<String>()
-    private val apkSizes = HashMap<String, Long>()
-    private var cacheDir: File? = null
-    private var pullApkBelowBytes = 0L
 
     /**
      * Pull [path] into [output]. The archive streams, so a pull that stalls part-way cannot be
@@ -220,29 +207,19 @@ class Packages : Module {
         packagePath: String,
         uid: Int,
         log: AcquisitionLog,
-        remoteSession: RemoteAPKParser.Session,
+        remote: RemoteApks,
         remoteTarget: Boolean,
+        copyAll: Boolean,
+        // Sums already fetched by the batch; null means hash it now, alone.
+        remoteHashes: FileHashes?,
     ): PackageFile {
         // Another phone's path may exist and be readable here too (/system, /product, /apex):
         // only a self scan may ever touch the local filesystem.
-        var useRemote = remoteTarget || FORCE_REMOTE_APK_PARSER
-        var local = if (useRemote) null else File(packagePath).takeIf { it.canRead() }
-        // Another phone's small APK: one pull, then hashed and parsed here like a local one.
-        // Larger ones stay on the device and are parsed through the shell.
-        var pulled: File? = null
-        val size = apkSizes[packagePath]
-        if (useRemote && !FORCE_REMOTE_APK_PARSER && size != null && size <= pullApkBelowBytes) {
-            val tmp = File(cacheDir, "apk-" + packageName + ".apk")
-            val ok = runCatching { tmp.outputStream().use { pullResumable(shell, sync, packagePath, it, log) } }
-                .rethrowIfCancelled().onFailure { log.warning("Pulling $packagePath failed (${it.message}); parsing it on the device instead"); tmp.delete() }.isSuccess
-            if (ok) { pulled = tmp; local = tmp; useRemote = false }
-        }
-        try {
-        val hashes = when {
-            local != null && !useRemote ->
-                hashFileLocally(local, log) ?: hashFileRemotely(shell, packagePath, log)
-            else -> hashFileRemotely(shell, packagePath, log)
-        }
+        val local = if (remoteTarget) null else File(packagePath).takeIf { it.canRead() }
+        val hashes = local?.let { hashFileLocally(it, log) }
+            ?: remoteHashes
+            ?: hashFilesRemotely(shell, listOf(packagePath), log)[packagePath]
+            ?: FileHashes("", "", "", "").also { log.warning("Remote hashing produced no digests for $packagePath") }
         val packageFile = PackageFile(
             path = packagePath,
             localName = "", // not set/used here
@@ -255,13 +232,13 @@ class Packages : Module {
             infiles = emptyList(),
         )
 
-        // RemoteAPKParser soft-fails (empty certs) without throwing; track verified too.
+        // The remote parse soft-fails (empty certs) without throwing; track verified too.
         var verified = false
         val parseOk = runCatching {
-            val apkInfo = if (local != null && !useRemote) {
+            val apkInfo = if (local != null) {
                 APKParser.parseAPK(local)
             } else {
-                remoteSession.parse(packageName, packagePath, androidUserId(uid))
+                remote.parse(packageName, packagePath, androidUserId(uid))
             }
             packageFile.suspicious = apkInfo.suspicious
             packageFile.certificates = apkInfo.certificates
@@ -270,18 +247,18 @@ class Packages : Module {
         }.rethrowIfCancelled().onFailure { log.warning("Failed to parse $packagePath: ${it.message}") }.isSuccess
 
         // Analyst path: throw or soft-fail (no verified signer), then we pull so we don't under-export.
-        if (useRemote && (!parseOk || !verified)) {
+        if (remoteTarget && (!parseOk || !verified)) {
             log.warning("Exporting $packagePath: " + if (parseOk) "no signer attested by the device" else "parse failed")
             packageFile.suspicious = true
         }
 
-        if (packageFile.suspicious) {
+        if (packageFile.suspicious || copyAll) {
             val archivePath = getLocalFileName(writer, packageName, packageFile.path)
             packageFile.localName = archivePath
-            log.step(R.string.step_packages_copying, packagePath)
+            log.step(if (packageFile.suspicious) R.string.step_packages_copying else R.string.step_packages_copying_app, packagePath)
             val result = runCatching {
                 writer.useArtifact(archivePath) { output ->
-                    if (local != null && !useRemote) {
+                    if (local != null) {
                         local.inputStream().use { it.copyTo(output) }
                     } else {
                         pullResumable(shell, sync, packagePath, output, log)
@@ -292,19 +269,7 @@ class Packages : Module {
         }
 
         return packageFile
-        } finally {
-            pulled?.delete()
-        }
     }
-
-    private fun adbShellAsRemote(shell: AdbShell): RemoteAPKParser.Shell =
-        object : RemoteAPKParser.Shell {
-            override fun execForEachLine(command: String, onLine: (String) -> Unit) =
-                shell.execForEachLine(command, onLine)
-
-            override fun execToStream(command: String, output: OutputStream) =
-                shell.execToStream(command, output)
-        }
 
     /** Android multi-user id from app uid (`pm list packages -U`). */
     private fun androidUserId(uid: Int): Int = if (uid >= 0) uid / 100_000 else 0
@@ -317,10 +282,9 @@ class Packages : Module {
         log: AcquisitionLog,
     ) {
         copyFailures.clear()
-        apkSizes.clear()
-        cacheDir = context.cacheDir
-        pullApkBelowBytes = manager.pullApkBelowBytes
-        val shell = AdbShell(manager, progress = progress)
+        // A batch hashes 20 packages' APKs four times each; the hard timeout must outlast
+        // the biggest ones, a dead link is caught by the inactivity timeout anyway.
+        val shell = AdbShell(manager, progress = progress, timeoutMs = 30 * 60_000L)
         val sync = AdbSync(manager, progress = progress)
 
         var withInstaller = true
@@ -422,18 +386,29 @@ class Packages : Module {
             shell,
             packages.filter { !it.system }.map { it.name },
         )
-        // One Session per acquisition: caches getPackageInfo ordinal + SDK flag width.
-        val remoteSession = RemoteAPKParser.Session(adbShellAsRemote(shell))
+        val remote = RemoteApks(shell, log)
         var checked = 0
-        for (i in packages.indices) {
-            val pkg = packages[i]
-            val packagePaths = pathsByPackage[pkg.name] ?: continue
-            log.step(R.string.step_packages_apk, pkg.name, ++checked, pathsByPackage.size)
-            packages[i] = pkg.copy(
-                files = packagePaths.map {
-                    buildPackageFile(shell, sync, writer, pkg.name, it, pkg.uid, log, remoteSession, manager.remoteTarget)
-                },
-            )
+        for (batch in packages.indices.filter { packages[it].name in pathsByPackage }.chunked(APK_BATCH)) {
+            // Another phone: two execs per batch fetch everything but the suspicious copies.
+            var remoteHashes = emptyMap<String, FileHashes>()
+            if (manager.remoteTarget) {
+                val apks = batch.flatMap { i ->
+                    val pkg = packages[i]
+                    pathsByPackage.getValue(pkg.name).map { RemoteApks.Apk(pkg.name, it, androidUserId(pkg.uid)) }
+                }
+                log.step(R.string.step_packages_apk, packages[batch.first()].name, checked + 1, pathsByPackage.size)
+                remote.prefetch(apks)
+                remoteHashes = hashFilesRemotely(shell, apks.map { it.apkPath }, log)
+            }
+            for (i in batch) {
+                val pkg = packages[i]
+                log.step(R.string.step_packages_apk, pkg.name, ++checked, pathsByPackage.size)
+                packages[i] = pkg.copy(
+                    files = pathsByPackage.getValue(pkg.name).map {
+                        buildPackageFile(shell, sync, writer, pkg.name, it, pkg.uid, log, remote, manager.remoteTarget, manager.copyAllApks, remoteHashes[it])
+                    },
+                )
+            }
         }
 
         writer.useArtifact("packages.json") { output ->
