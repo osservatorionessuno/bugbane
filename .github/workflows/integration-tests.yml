@@ -446,7 +446,8 @@ jobs:
         run: |
           # A new release first freezes the docs and shots of the one they described (/docs/<version>/).
           old="$(sed -n 's/^app_version = "\(.*\)"/\1/p' website/hugo.toml)"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$old" != "$GITHUB_REF_NAME" ]; then
+          # X-beta and X are the same docs: the stable tag only moves app_version.
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${old%-beta}" != "${GITHUB_REF_NAME%-beta}" ]; then
             python3 -I website/tools/archive_docs.py website
           fi
           dest="website/static/imgs/docs"; [ "$BUGBANE_LOCALE" = en ] || dest="$dest/$BUGBANE_LOCALE"
