@@ -444,6 +444,11 @@ jobs:
           path: website
       - name: Name the shots as the docs figures
         run: |
+          # A new release first freezes the docs and shots of the one they described (/docs/<version>/).
+          old="$(sed -n 's/^app_version = "\(.*\)"/\1/p' website/hugo.toml)"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$old" != "$GITHUB_REF_NAME" ]; then
+            python3 -I website/tools/archive_docs.py website
+          fi
           dest="website/static/imgs/docs"; [ "$BUGBANE_LOCALE" = en ] || dest="$dest/$BUGBANE_LOCALE"
           android() { case "$1" in 30) echo 11;; 31) echo 12;; 32) echo 12L;; 33) echo 13;; 34) echo 14;; 35) echo 15;; *) echo $(($1 - 20));; esac; }
           for f in shots/*/screenshots/*.png shots/*/integration/artifacts/screenshots/*.png; do
@@ -469,6 +474,8 @@ jobs:
           path: website
           add-paths: |
             static/imgs/docs/**
+            static/imgs/docs-archive/**
+            content/docs-archive/**
             hugo.toml
           branch: bot/docs-screenshots-${{ env.BUGBANE_LOCALE }}
           title: "Docs screenshots (${{ env.BUGBANE_LOCALE }}) from bugbane ${{ github.ref_name }}"
