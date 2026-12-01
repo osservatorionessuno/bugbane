@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,27 @@ fun ScanDetailScreen(
             false
         }
     }
+    val shown = results
+        .filter {
+            try {
+                AlertLevel.valueOf(it.level.uppercase()) != AlertLevel.LOG
+            } catch (_: IllegalArgumentException) {
+                true // Keep unknown levels
+            }
+        }
+        .sortedBy {
+            try {
+                AlertLevel.valueOf(it.level.uppercase()).level
+            } catch (_: IllegalArgumentException) {
+                Int.MAX_VALUE // Put unknown levels at the end
+            }
+        }
+    fun completedText(meta: JSONObject?) = meta?.optString("completed")?.let { s ->
+        try { dateFormat.format(Date.from(Instant.parse(s))) } catch (_: Exception) { s }
+    }
+    val acquisitionCompleted = completedText(acquisitionMeta)
+    val analysisCompleted = completedText(scanMeta)
+    val context = LocalContext.current
 
     Column(
         modifier = modifier
@@ -72,27 +95,38 @@ fun ScanDetailScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            acquisitionMeta?.let {
-                val completed = it.optString("completed").let { s ->
-                    try { dateFormat.format(Date.from(Instant.parse(s))) } catch (_: Exception) { s }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                acquisitionCompleted?.let {
+                    Text(
+                        stringResource(R.string.analysis_details_acquisition_completed, it),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                 }
-                Text(
-                    stringResource(R.string.analysis_details_acquisition_completed, completed),
-                    style = MaterialTheme.typography.bodyLarge
-                )
+                analysisCompleted?.let {
+                    Text(
+                        stringResource(R.string.analysis_details_analysis_completed, it),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
             }
-            scanMeta?.let {
-                val completed = it.optString("completed").let { s ->
-                    try { dateFormat.format(Date.from(Instant.parse(s))) } catch (_: Exception) { s }
+            // The system share sheet also offers "Copy", so one button covers both.
+            IconButton(onClick = {
+                val header = listOfNotNull(
+                    context.getString(R.string.app_name),
+                    acquisitionCompleted?.let { context.getString(R.string.analysis_details_acquisition_completed, it) },
+                    analysisCompleted?.let { context.getString(R.string.analysis_details_analysis_completed, it) },
+                ).joinToString("\n")
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, header + "\n\n" + resultsReport(shown))
                 }
-                Text(
-                    stringResource(R.string.analysis_details_analysis_completed, completed),
-                    style = MaterialTheme.typography.bodyLarge
-                )
+                context.startActivity(Intent.createChooser(intent, null))
+            }) {
+                Icon(Icons.Default.Share, contentDescription = stringResource(R.string.analysis_details_share))
             }
         }
 
@@ -131,21 +165,7 @@ fun ScanDetailScreen(
         HorizontalDivider()
 
         GroupedResultList(
-            results = results
-                .filter {
-                    try {
-                        AlertLevel.valueOf(it.level.uppercase()) != AlertLevel.LOG
-                    } catch (_: IllegalArgumentException) {
-                        true // Keep unknown levels
-                    }
-                }
-                .sortedBy {
-                    try {
-                        AlertLevel.valueOf(it.level.uppercase()).level
-                    } catch (_: IllegalArgumentException) {
-                        Int.MAX_VALUE // Put unknown levels at the end
-                    }
-                },
+            results = shown,
             modifier = Modifier.weight(1f)
         )
     }
@@ -162,6 +182,16 @@ data class GroupedScanResult(
 data class DetectionEntry(
     val value: List<String>,
 )
+
+/** Plain-text rendering of the result cards, one block per result, for sharing. */
+fun resultsReport(results: List<GroupedScanResult>): String =
+    if (results.isEmpty()) "No detections" else results.joinToString("\n\n") { r ->
+        val count = if (r.detections.size > 1) " (${r.detections.size})" else ""
+        val lines = mutableListOf("${r.level.uppercase()}: ${r.title}$count")
+        if (r.context.isNotEmpty()) lines += "  ${r.context}"
+        for (d in r.detections) if (d.value.isNotEmpty()) lines += "  - ${d.value.joinToString(", ")}"
+        lines.joinToString("\n")
+    }
 
 private fun parseGroupedArray(arr: JSONArray): List<GroupedScanResult> = buildList {
     for (i in 0 until arr.length()) {

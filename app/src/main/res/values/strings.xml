@@ -296,6 +296,7 @@
     <string name="analysis_details_context_dialog_title">Context</string>
     <string name="analysis_details_acquisition_completed">Acquisition date: %1$s</string>
     <string name="analysis_details_analysis_completed">Analysis date: %1$s</string>
+    <string name="analysis_details_share">Share results</string>
     <string name="analysis_delete">Delete Analysis</string>
     <string name="analysis_delete_confirm_title">Delete Analysis</string>
     <string name="analysis_delete_confirm_message">Are you sure you want to delete this analysis? This action cannot be undone.</string>
