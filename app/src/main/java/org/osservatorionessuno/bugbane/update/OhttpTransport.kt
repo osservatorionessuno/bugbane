@@ -33,6 +33,11 @@ class OhttpTransport : UpdateTransport {
 
     override fun get(path: String): BhttpResponse = getStream(path) { status, body -> BhttpResponse(status, emptyList(), body.readBytes()) }
 
+    override fun post(path: String, contentType: String, body: ByteArray): BhttpResponse =
+        exchange("POST", path, listOf("content-type" to contentType, "accept" to "*/*"), body) { status, resp ->
+            BhttpResponse(status, emptyList(), resp.readBytes())
+        }
+
     /**
      * Issue an oblivious GET for [path] (an absolute path on the update origin, e.g.
      * `/v1/update.json`) and hand the inner status and body to [consume] while the response
@@ -41,18 +46,27 @@ class OhttpTransport : UpdateTransport {
     override fun <T> getStream(
         path: String,
         consume: (Int, InputStream) -> T,
+    ): T = exchange("GET", path, listOf("accept" to "*/*", "accept-encoding" to "gzip"), null, consume)
+
+    private fun <T> exchange(
+        method: String,
+        path: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray?,
+        consume: (Int, InputStream) -> T,
     ): T {
         val request = client.encapsulateChunkedRequest()
         val inner = encodeRequest(
             BhttpRequest(
-                method = "GET",
+                method = method,
                 scheme = TARGET_SCHEME,
                 authority = TARGET_AUTHORITY,
                 path = path,
-                headers = listOf("accept" to "*/*", "accept-encoding" to "gzip"),
+                headers = headers,
+                body = body ?: ByteArray(0),
             ),
         )
-        val body = request.header + request.sealFinalChunk(inner)
+        val wire = request.header + request.sealFinalChunk(inner)
 
         val conn = (URL(RELAY_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -63,10 +77,10 @@ class OhttpTransport : UpdateTransport {
             // Ask intermediaries (the relay) to forward the body progressively instead of buffering
             setRequestProperty("Incremental", "?1")
             doOutput = true
-            setFixedLengthStreamingMode(body.size)
+            setFixedLengthStreamingMode(wire.size)
         }
         try {
-            conn.outputStream.use { it.write(body) }
+            conn.outputStream.use { it.write(wire) }
             val code = conn.responseCode
             if (code !in 200..299) {
                 // Only the size is reported, so drain counting bytes — buffering would hand the
@@ -80,7 +94,7 @@ class OhttpTransport : UpdateTransport {
             conn.inputStream.use { raw ->
                 val plaintext = request.decapsulateChunkedResponse(BoundedInputStream(raw, MAX_RESPONSE_BYTES, "relay response"))
                 val response = decodeResponseStream(plaintext)
-                Log.i(TAG, "GET $path -> inner status ${response.statusCode}")
+                Log.i(TAG, "$method $path -> inner status ${response.statusCode}")
                 return consume(response.statusCode, decoded(response.headers, response.body))
             }
         } finally {

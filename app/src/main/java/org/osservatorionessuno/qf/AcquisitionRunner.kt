@@ -35,6 +35,8 @@ import org.osservatorionessuno.qf.storage.InsufficientStorageException
 import org.osservatorionessuno.qf.storage.ACQUISITION_FREE_SPACE_RESERVE_BYTES
 import org.osservatorionessuno.qf.storage.COMMAND_LOG_FILE
 import org.osservatorionessuno.qf.storage.HASHES_FILE
+import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import org.osservatorionessuno.qf.storage.availableAcquisitionBytes
 import android.content.pm.PackageManager
 import java.security.MessageDigest
@@ -432,6 +434,11 @@ class AcquisitionRunner(
             } finally {
                 runCatching { writer.close() }
                     .onFailure { Log.e(TAG, "Failed to close acquisition archive", it) }
+            }
+            // What the RFC 3161 tokens will attest (requested later, once online).
+            writer.hashManifestSha256?.let { digest ->
+                runCatching { File(acquisitionDir, TIMESTAMPS_DIR).apply { mkdirs() }.resolve(HASHES_DIGEST_FILE).writeText(digest) }
+                    .onFailure { Log.e(TAG, "Failed to write $HASHES_DIGEST_FILE", it) }
             }
 
             // Cache only once the writer is closed: a screen-off during the (long)
