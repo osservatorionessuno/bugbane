@@ -15,6 +15,8 @@
   <li>Ability to delete or rename existing acquisitions locally.</li>
   <li>Indicators of compromise are periodically updated from <a href="https://github.com/mvt-project/mvt-indicators/blob/main/indicators.yaml">mvt-indicators</a>.</li>
   <li>Ability to keep acquisitions on device, and scan them multiple times using new indicators, to detect past compromises.</li>
+  <li>Analyst mode: from a dedicated phone, scan other people's devices over a USB cable or a Wi-Fi network the phone creates, with a screen lock and a password both protecting the acquisitions.</li>
+  <li>Import your own indicator files (STIX 2, as used by MVT) alongside the public ones.</li>
 </ul>
 
 <b>Security and Privacy</b>

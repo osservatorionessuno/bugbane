@@ -1,0 +1,5 @@
+• Modalità analista: analizza i dispositivi di altre persone da un telefono dedicato, via USB o tramite una rete Wi-Fi che crea
+• Importa i tuoi file di indicatori (STIX 2)
+• Log dell'acquisizione: vedi cosa fa ogni modulo, e perché uno è fallito
+• Condividi i risultati dell'analisi come testo
+• Acquisizioni più affidabili: disconnessioni, annullamento, spazio scarso
