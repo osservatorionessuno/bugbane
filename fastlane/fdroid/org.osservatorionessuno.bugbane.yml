@@ -22,9 +22,9 @@ Binaries:
   https://github.com/osservatorionessuno/bugbane/releases/download/%v/bugbane-%v.apk
 
 Builds:
-  - versionName: 0.2.3
-    versionCode: 9
-    commit: 0.2.3
+  - versionName: 0.3.0
+    versionCode: 10
+    commit: 0.3.0
     subdir: app
     gradle:
       - production
@@ -33,5 +33,5 @@ AllowedAPKSigningKeys: 8d301b7e49106b30011fe36d869ffd313ce8115a44f4c4abdfd48f850
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^\d+(\.\d+)*$
-CurrentVersion: 0.2.3
-CurrentVersionCode: 9
+CurrentVersion: 0.3.0
+CurrentVersionCode: 10
