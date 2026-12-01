@@ -36,7 +36,7 @@ class AcquisitionTimestamperTest {
         "\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1) +
             Hex.decode(digest) + byteArrayOf(0, 0, 0)
 
-    private fun tsa(name: String) = JSONObject().put("tsa", name).put("tsr", Base64.getEncoder().encodeToString(fixture(name)))
+    private fun tsa(name: String, pool: String = "webpki") = JSONObject().put("tsa", name).put("pool", pool).put("tsr", Base64.getEncoder().encodeToString(fixture(name)))
     private fun otsEntry(proof: ByteArray) = JSONObject().put("ots", Base64.getEncoder().encodeToString(proof))
 
     private class Backend(val status: Int, val entries: List<JSONObject>) : UpdateTransport {
@@ -63,10 +63,11 @@ class AcquisitionTimestamperTest {
 
     @Test
     fun `valid replies are verified and stored verbatim`() {
-        val t = backend(200, tsa("digicert"), otsEntry(ots()))
+        val t = backend(200, tsa("digicert"), tsa("sectigo", "eidas"), otsEntry(ots()))
         assertFalse(AcquisitionTimestamper.complete(acquisition()))
-        assertEquals(2, AcquisitionTimestamper.request(tmp, t, nonce = null))
-        assertTrue(stored("digicert.tsr").readBytes().contentEquals(fixture("digicert")))
+        assertEquals(3, AcquisitionTimestamper.request(tmp, t, nonce = null))
+        assertTrue(stored("digicert.webpki.tsr").readBytes().contentEquals(fixture("digicert")))
+        assertTrue(stored("sectigo.eidas.tsr").readBytes().contentEquals(fixture("sectigo")))
         assertTrue(stored(AcquisitionTimestamper.OTS_FILE).readBytes().contentEquals(ots()))
         assertTrue(AcquisitionTimestamper.complete(tmp))
         // Same request openssl ts -query -sha256 -no_nonce -cert would send.
@@ -78,20 +79,23 @@ class AcquisitionTimestamperTest {
     }
 
     @Test
-    fun `a token alone is not complete, a later reply adds what is missing and never replaces a file`() {
+    fun `complete needs a token from every pool, later replies add what is missing and never replace a file`() {
         assertEquals(1, AcquisitionTimestamper.request(acquisition(), backend(200, tsa("digicert")), nonce = null))
         assertFalse(AcquisitionTimestamper.complete(tmp))
+        // A second webpki token and the proof: still no eidas token.
         assertEquals(2, AcquisitionTimestamper.request(tmp, backend(200, tsa("sectigo"), otsEntry(ots())), nonce = null))
+        assertFalse(AcquisitionTimestamper.complete(tmp))
+        assertEquals(1, AcquisitionTimestamper.request(tmp, backend(200, tsa("sectigo", "eidas"), otsEntry(ots())), nonce = null))
         assertTrue(AcquisitionTimestamper.complete(tmp))
-        assertEquals(0, AcquisitionTimestamper.request(tmp, backend(200, tsa("sectigo"), otsEntry(ots())), nonce = null))
-        assertTrue(stored("sectigo.tsr").readBytes().contentEquals(fixture("sectigo")))
+        assertEquals(0, AcquisitionTimestamper.request(tmp, backend(200, tsa("sectigo", "eidas"), otsEntry(ots())), nonce = null))
+        assertTrue(stored("sectigo.eidas.tsr").readBytes().contentEquals(fixture("sectigo")))
     }
 
     @Test
     fun `reply over a different imprint is rejected`() {
         val dir = acquisition(imprint.replace('6', '7'))
         assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(dir, backend(200, tsa("digicert")), nonce = null) }
-        assertFalse(stored("digicert.tsr").exists())
+        assertFalse(stored("digicert.webpki.tsr").exists())
         assertThrows(IllegalArgumentException::class.java) { AcquisitionTimestamper.request(dir, backend(200, otsEntry(ots())), nonce = null) }
         assertFalse(stored(AcquisitionTimestamper.OTS_FILE).exists())
     }

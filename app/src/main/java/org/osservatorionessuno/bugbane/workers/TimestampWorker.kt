@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Fetches the timestamps for one acquisition once the device is online, retrying with backoff
- * until both proofs are stored or [MAX_ATTEMPTS] runs out (about two days).
+ * until every proof is stored or [MAX_ATTEMPTS] runs out (about two days).
  */
 class TimestampWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
