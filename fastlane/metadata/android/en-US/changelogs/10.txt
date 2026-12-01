@@ -1,0 +1,5 @@
+• Analyst mode: scan other people's devices from a dedicated phone, over USB or a Wi-Fi network it creates
+• Import your own indicator files (STIX 2)
+• Acquisition log: see what each module does, and why one failed
+• Share analysis results as text
+• More reliable acquisitions: disconnects, cancellation, low storage
