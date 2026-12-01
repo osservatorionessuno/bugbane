@@ -1,6 +1,9 @@
 package org.osservatorionessuno.bugbane.share
 
 import org.osservatorionessuno.qf.crypto.AgeExporter
+import org.osservatorionessuno.qf.crypto.AppendedEntry
+import org.osservatorionessuno.qf.storage.ARCHIVE_FILE
+import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import org.osservatorionessuno.qf.crypto.age.AgeIdentity
 import org.osservatorionessuno.qf.crypto.age.ScryptRecipient
 import java.io.File
@@ -16,10 +19,13 @@ fun exportFileName(acquisitionDir: File): String =
     "acquisition-${acquisitionDir.name.substringBefore('-')}.zip.age"
 
 /**
- * Passphrase re-wrap of an at-rest acquisition archive: rewrites the ~200-byte
- * age header to a scrypt recipient and copies the encrypted payload verbatim.
- * Shared by the file export ([writeTo] into the SAF destination) and the share
- * provider (streams [writeTo], answers a SIZE query with [size]).
+ * Passphrase re-wrap of an at-rest acquisition archive, with the timestamp proofs
+ * from [TIMESTAMPS_DIR] appended as `timestamps/<file>` entries: rewrites the
+ * ~200-byte age header to a scrypt recipient, copies the encrypted payload
+ * verbatim up to the ZIP's central directory and re-encrypts only that tail with
+ * the proofs added. Shared by the file export ([writeTo] into the SAF
+ * destination) and the share provider (streams [writeTo], answers a SIZE query
+ * with [size]); both must use the same [proofs] snapshot.
  *
  * Callers supply the unlocked acquisition [AgeIdentity] — obtaining it is what
  * triggers the biometric/passphrase gate (see [AcquisitionIdentityVault]).
@@ -31,17 +37,17 @@ object AcquisitionExport {
     private fun recipient(passphrase: String) =
         ScryptRecipient(passphrase.toByteArray(), logN = SCRYPT_LOG_N)
 
-    /** Stream [archive] re-wrapped to [passphrase] into [out]. */
-    fun writeTo(archive: File, identity: AgeIdentity, passphrase: String, out: OutputStream) {
-        archive.inputStream().use { src ->
-            AgeExporter.export(src, listOf(identity), recipient(passphrase), out)
-        }
+    /** The proof files next to the archive right now, in name order. */
+    fun proofs(acquisitionDir: File): List<AppendedEntry> =
+        File(acquisitionDir, TIMESTAMPS_DIR).listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
+            .map { AppendedEntry("$TIMESTAMPS_DIR/${it.name}", it.readBytes(), it.lastModified()) }
+
+    /** Stream the archive in [acquisitionDir] re-wrapped to [passphrase], with [proofs] appended, into [out]. */
+    fun writeTo(acquisitionDir: File, identity: AgeIdentity, passphrase: String, out: OutputStream, proofs: List<AppendedEntry> = proofs(acquisitionDir)) {
+        AgeExporter.exportAppending(File(acquisitionDir, ARCHIVE_FILE), listOf(identity), recipient(passphrase), proofs, out)
     }
 
-    /** Exact byte length [writeTo] would produce for [archive], without copying the payload. */
-    fun size(archive: File, identity: AgeIdentity, passphrase: String): Long {
-        return archive.inputStream().use { src ->
-            AgeExporter.exportedSize(src, listOf(identity), recipient(passphrase), archive.length())
-        }
-    }
+    /** Exact byte length [writeTo] would produce, without copying the payload. */
+    fun size(acquisitionDir: File, identity: AgeIdentity, passphrase: String, proofs: List<AppendedEntry>): Long =
+        AgeExporter.appendedSize(File(acquisitionDir, ARCHIVE_FILE), listOf(identity), recipient(passphrase), proofs)
 }
