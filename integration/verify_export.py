@@ -11,6 +11,7 @@ positive and fails the run.
 """
 
 import argparse
+import hashlib
 import io
 import json
 import zipfile
@@ -37,6 +38,13 @@ def verify(path, passphrase, suspicious_appid=None, sideloaded=None, transport=N
             apks = [n for n in names if n.startswith("apks/")]
             raise AssertionError("suspicious APK %s not staged; apks/: %s" % (suspicious_appid, apks))
         print("suspicious APK staged: %s" % staged, flush=True)
+    # Timestamp proofs ride along once the worker fetched them; the digest they attest is hashes.csv's.
+    proofs = [n for n in names if n.startswith("timestamps/")]
+    if proofs:
+        digest = hashlib.sha256(z.read("hashes.csv")).hexdigest()
+        if z.read("timestamps/hashes.csv.sha256").decode().strip() != digest:
+            raise AssertionError("timestamps/hashes.csv.sha256 does not match hashes.csv")
+        print("timestamp proofs: %s" % proofs, flush=True)
     index = json.loads(z.read("acquisition.json"))
     if not index.get("uuid"):
         raise AssertionError("acquisition.json has no uuid")

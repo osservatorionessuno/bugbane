@@ -52,7 +52,6 @@ import java.text.DateFormat
 import java.time.Instant
 import java.util.Date
 import org.osservatorionessuno.bugbane.utils.Utils
-import org.osservatorionessuno.qf.storage.ARCHIVE_FILE
 import org.osservatorionessuno.qf.storage.AcquisitionIndex
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -196,9 +195,9 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
             scope.launch(Dispatchers.IO) {
                 processing = ProcessingState.EXPORTING
                 try {
-                    // Stream the verbatim re-wrap straight into the chosen destination
+                    // Stream the re-wrap, proofs appended, straight into the chosen destination
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        AcquisitionExport.writeTo(File(acquisitionDir, ARCHIVE_FILE), identity, pass, out)
+                        AcquisitionExport.writeTo(acquisitionDir, identity, pass, out)
                     }
                 } finally {
                     identity.destroy()
@@ -228,7 +227,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
             val pass = Utils.generatePassphrase()
             val uri = AcquisitionShareProvider.enqueue(
                 context,
-                File(acquisitionDir, ARCHIVE_FILE),
+                acquisitionDir,
                 identity,
                 pass,
                 exportFileName(acquisitionDir),

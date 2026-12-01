@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import org.osservatorionessuno.qf.crypto.age.DestroyableAgeIdentity
+import org.osservatorionessuno.qf.crypto.AppendedEntry
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -19,7 +20,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Streams a passphrase re-wrapped acquisition archive to a share target with no
+ * Streams a passphrase re-wrapped acquisition archive, timestamp proofs appended, to a share target with no
  * copy staged on disk: [openFile] pipes [AcquisitionExport.writeTo] on demand,
  * so the archive lives on disk only as its at-rest copy. Register a share with
  * [enqueue] and hand the returned URI to an ACTION_SEND intent.
@@ -27,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
 class AcquisitionShareProvider : ContentProvider() {
 
     private class PendingExport(
-        val archive: File,
+        val acquisitionDir: File,
+        val proofs: List<AppendedEntry>,
         val identity: DestroyableAgeIdentity,
         val passphrase: String,
         val displayName: String,
@@ -52,7 +54,7 @@ class AcquisitionShareProvider : ContentProvider() {
         for (column in columns) {
             when (column) {
                 OpenableColumns.DISPLAY_NAME -> row.add(export.displayName)
-                OpenableColumns.SIZE -> row.add(AcquisitionExport.size(export.archive, export.identity, export.passphrase))
+                OpenableColumns.SIZE -> row.add(AcquisitionExport.size(export.acquisitionDir, export.identity, export.passphrase, export.proofs))
                 else -> row.add(null)
             }
         }
@@ -73,7 +75,7 @@ class AcquisitionShareProvider : ContentProvider() {
         Thread {
             try {
                 FileOutputStream(writeSide.fileDescriptor).use { out ->
-                    AcquisitionExport.writeTo(export.archive, export.identity, export.passphrase, out)
+                    AcquisitionExport.writeTo(export.acquisitionDir, export.identity, export.passphrase, out, export.proofs)
                 }
             } catch (_: Throwable) {
                 // receiver closed early / IO error — no partial file persisted
@@ -104,17 +106,18 @@ class AcquisitionShareProvider : ContentProvider() {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         /**
-         * Register [archive] to be shared, re-wrapped to [passphrase], and return a
+         * Register the archive in [acquisitionDir] to be shared, re-wrapped to [passphrase] with the
+         * proofs present right now appended (so SIZE and the stream agree), and return a
          * content URI whose reads stream the re-wrapped archive. [identity] is the
          * already-unlocked acquisition identity (the share target reads on a binder
          * thread where no unlock prompt could be shown); it is destroyed when the
          * transfer ends (or when the entry expires unused). [displayName] is what
          * the share target shows and saves as.
          */
-        fun enqueue(context: Context, archive: File, identity: DestroyableAgeIdentity, passphrase: String, displayName: String): Uri {
+        fun enqueue(context: Context, acquisitionDir: File, identity: DestroyableAgeIdentity, passphrase: String, displayName: String): Uri {
             sweepStale()
             val id = UUID.randomUUID().toString()
-            pending[id] = PendingExport(archive, identity, passphrase, displayName, SystemClock.elapsedRealtime())
+            pending[id] = PendingExport(acquisitionDir, AcquisitionExport.proofs(acquisitionDir), identity, passphrase, displayName, SystemClock.elapsedRealtime())
             // A timer enforces the TTL even if no later enqueue runs sweepStale.
             mainHandler.postDelayed(::sweepStale, PENDING_TTL_MS + 1_000)
             return Uri.parse("content://${context.packageName}$AUTHORITY_SUFFIX/$id")
