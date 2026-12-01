@@ -5,7 +5,7 @@ import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
 import org.bouncycastle.tsp.TimeStampResponse
 import org.bouncycastle.util.encoders.Hex
-import org.json.JSONArray
+import org.json.JSONObject
 import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
@@ -17,13 +17,15 @@ import java.util.Base64
 
 /**
  * Timestamps for an acquisition, all over the sha256 of hashes.csv (read from [HASHES_DIGEST_FILE]).
- * One TimeStampReq is POSTed over OHTTP to the backend, which forwards it to one public RFC 3161
- * TSA per pool (another of the pool on failure) and submits the same digest to OpenTimestamps,
- * answering `[{"tsa": name, "pool": pool, "tsr": base64 DER}..., {"ots": base64 proof}]`. Each RFC
- * 3161 reply is checked against the request (granted, same imprint, same nonce) and its signature
- * against the signer certificate it carries; the OTS proof only for its header and digest. Each is
- * stored verbatim as `<tsa>.<pool>.tsr` / [OTS_FILE] next to the digest; a file already there is
- * never replaced.
+ * One TimeStampReq is POSTed over OHTTP to the backend, asking only for the proof kinds still
+ * missing (`?want=webpki,eidas,ots`). The backend forwards it to one public RFC 3161 TSA per pool
+ * (another of the pool on failure) and submits the same digest to OpenTimestamps, answering one
+ * key per wanted kind: `{"webpki": {"tsa", "tsr"} | {"error"}, "eidas": ..., "ots": {"calendar",
+ * "ots"} | {"error"}}`. Each RFC 3161 reply is checked against the request (granted, same imprint,
+ * same nonce) and its signature against the signer certificate it carries; the OTS proof only for
+ * its header and digest. Each is stored verbatim as `<tsa>.<pool>.tsr` / [OTS_FILE] next to the
+ * digest; a file already there is never replaced, and a kind that failed is simply asked for again
+ * on the next run.
  *
  * Verify offline with `openssl ts -verify -digest $(cat hashes.csv.sha256) -in <tsa>.webpki.tsr -CAfile <system roots>`;
  * a `.eidas.tsr` token is a qualified electronic time stamp whose signer is on an EU trusted list.
@@ -34,6 +36,7 @@ import java.util.Base64
 object AcquisitionTimestamper {
     const val PATH = "/v1/timestamp"
     const val OTS_FILE = "opentimestamps.ots"
+    private const val OTS = "ots"
 
     /** Pools the backend draws from; one token of each is needed. `webpki` verifies with a browser root store, `eidas` with the EU trusted lists. */
     val POOLS = listOf("webpki", "eidas")
@@ -41,29 +44,34 @@ object AcquisitionTimestamper {
     // Detached proof header: magic, version 1, sha256 op, then the 32-byte digest.
     private val OTS_HEADER = "\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1)
 
-    /** True once the OTS proof and one RFC 3161 token per pool in [POOLS] are stored. */
-    fun complete(acquisitionDir: File): Boolean {
+    /** Proof kinds not yet stored for [acquisitionDir]: pools without a token, plus [OTS] without the proof. */
+    fun missing(acquisitionDir: File): List<String> {
         val dir = File(acquisitionDir, TIMESTAMPS_DIR)
         val names = dir.list().orEmpty()
-        return File(dir, OTS_FILE).isFile && POOLS.all { pool -> names.any { it.endsWith(".$pool.tsr") } }
+        return POOLS.filter { pool -> names.none { it.endsWith(".$pool.tsr") } } + listOfNotNull(OTS.takeUnless { File(dir, OTS_FILE).isFile })
     }
 
-    /** Returns how many new proofs were stored. Throws [IOException] when the backend is unreachable. */
+    /** True once the OTS proof and one RFC 3161 token per pool in [POOLS] are stored. */
+    fun complete(acquisitionDir: File): Boolean = missing(acquisitionDir).isEmpty()
+
+    /** Asks for the missing kinds; returns how many new proofs were stored. Throws [IOException] when the backend is unreachable. */
     fun request(acquisitionDir: File, transport: UpdateTransport, nonce: BigInteger? = BigInteger(64, SecureRandom())): Int {
+        val want = missing(acquisitionDir)
+        if (want.isEmpty()) return 0
         val dir = File(acquisitionDir, TIMESTAMPS_DIR)
         val imprint = Hex.decode(File(dir, HASHES_DIGEST_FILE).readText().trim())
         val tsq = TimeStampRequestGenerator().apply { setCertReq(true) }.generate(TSPAlgorithms.SHA256, imprint, nonce)
-        val reply = transport.post(PATH, "application/timestamp-query", tsq.encoded)
+        val reply = transport.post("$PATH?want=${want.joinToString(",")}", "application/timestamp-query", tsq.encoded)
         if (reply.statusCode != 200) throw IOException("$PATH -> HTTP ${reply.statusCode}")
 
         var stored = 0
-        val list = JSONArray(String(reply.body, Charsets.UTF_8))
-        for (i in 0 until list.length()) {
-            val entry = list.getJSONObject(i)
+        val body = JSONObject(String(reply.body, Charsets.UTF_8))
+        for (kind in want) {
+            val entry = body.optJSONObject(kind) ?: continue
             val target: File
             val bytes: ByteArray
-            if (entry.has("ots")) {
-                bytes = Base64.getDecoder().decode(entry.getString("ots"))
+            if (kind == OTS) {
+                bytes = Base64.getDecoder().decode(entry.optString(OTS).ifEmpty { continue })
                 val digestAt = OTS_HEADER.size
                 require(
                     bytes.size > digestAt + imprint.size &&
@@ -72,16 +80,16 @@ object AcquisitionTimestamper {
                 ) { "bad ots proof" }
                 target = File(dir, OTS_FILE)
             } else {
+                val der = entry.optString("tsr").ifEmpty { continue }
                 val name = entry.getString("tsa")
-                val pool = entry.getString("pool")
-                require(name.matches(Regex("[a-z0-9-]{1,32}")) && pool.matches(Regex("[a-z0-9-]{1,16}"))) { "bad tsa name" }
-                bytes = Base64.getDecoder().decode(entry.getString("tsr"))
+                require(name.matches(Regex("[a-z0-9-]{1,32}"))) { "bad tsa name" }
+                bytes = Base64.getDecoder().decode(der)
                 val tsr = TimeStampResponse(bytes)
                 tsr.validate(tsq)
                 val token = tsr.timeStampToken ?: continue
                 val signer = token.certificates.getMatches(null).firstOrNull { token.sid.match(it) } ?: continue
                 token.validate(JcaSimpleSignerInfoVerifierBuilder().build(signer))
-                target = File(dir, "$name.$pool.tsr")
+                target = File(dir, "$name.$kind.tsr")
             }
             if (target.exists()) continue
             target.writeBytes(bytes)
