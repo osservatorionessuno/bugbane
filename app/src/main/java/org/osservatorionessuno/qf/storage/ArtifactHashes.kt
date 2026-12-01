@@ -3,6 +3,12 @@ package org.osservatorionessuno.qf.storage
 /** SHA-256 manifest for artifacts in an acquisition archive. */
 const val HASHES_FILE: String = "hashes.csv"
 
+/** Plaintext sidecar dir next to the archive: RFC 3161 tokens over the manifest's sha256. */
+const val TIMESTAMPS_DIR: String = "timestamps"
+
+/** Hex sha256 of [HASHES_FILE], the value the tokens in [TIMESTAMPS_DIR] attest. */
+const val HASHES_DIGEST_FILE: String = "hashes.csv.sha256"
+
 /*
     Same "path,sha256" format as androidqf's hashes.csv: RFC 4180 quoting
     (as produced by Go's encoding/csv) for paths containing commas, quotes,

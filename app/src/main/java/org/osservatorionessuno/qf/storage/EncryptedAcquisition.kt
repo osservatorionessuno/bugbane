@@ -2,6 +2,7 @@ package org.osservatorionessuno.qf.storage
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -46,6 +47,10 @@ class EncryptedAcquisitionWriter(
 
     /** True once a write hit the free-space reserve. */
     val outOfSpace: Boolean get() = guard.tripped
+
+    /** Hex sha256 of the archived [HASHES_FILE]; null until it is written (on index or close). */
+    var hashManifestSha256: String? = null
+        private set
 
     /** Proactively samples free space, tripping the guard if it is already low. */
     fun refreshOutOfSpace() = guard.checkNow()
@@ -106,6 +111,7 @@ class EncryptedAcquisitionWriter(
     private fun archiveHashManifestIfNeeded() {
         if (hashManifestArchived || hashManifest.size() == 0) return
         writer.putEntry(HASHES_FILE).use { hashManifest.writeTo(it) }
+        hashManifestSha256 = MessageDigest.getInstance("SHA-256").digest(hashManifest.toByteArray()).joinToString("") { "%02x".format(it) }
         hashManifestArchived = true
     }
 }
