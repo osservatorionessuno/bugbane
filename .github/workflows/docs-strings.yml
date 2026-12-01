@@ -20,5 +20,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: osservatorionessuno/bugbane-website
+          token: ${{ secrets.WEBSITE_TOKEN }}  # the website repo is private
           path: website
       - run: python3 -I website/tools/check_docs.py . website
