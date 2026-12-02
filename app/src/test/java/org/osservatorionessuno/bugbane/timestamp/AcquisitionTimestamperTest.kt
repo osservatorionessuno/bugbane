@@ -1,7 +1,6 @@
 package org.osservatorionessuno.bugbane.timestamp
 
 import org.bouncycastle.tsp.TSPAlgorithms
-import org.bouncycastle.tsp.TSPValidationException
 import org.bouncycastle.tsp.TimeStampRequest
 import org.bouncycastle.util.encoders.Hex
 import org.json.JSONObject
@@ -120,17 +119,22 @@ class AcquisitionTimestamperTest {
     }
 
     @Test
-    fun `reply over a different imprint is rejected`() {
+    fun `replies over a different imprint are rejected, without costing the valid kinds in the same reply`() {
         val dir = acquisition(imprint.replace('6', '7'))
-        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "webpki" to tsa("digicert")), ALL, nonce = null) }
+        assertEquals(0, AcquisitionTimestamper.request(dir, backend(200, "webpki" to tsa("digicert"), "ots" to otsEntry(ots())), ALL, nonce = null))
         assertFalse(stored("digicert.webpki.tsr").exists())
-        assertThrows(IllegalArgumentException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "ots" to otsEntry(ots())), ALL, nonce = null) }
         assertFalse(stored(AcquisitionTimestamper.OTS_FILE).exists())
+        // A bad webpki token next to a good OTS proof over the right digest: the proof is still stored.
+        val good = acquisition()
+        assertEquals(1, AcquisitionTimestamper.request(good, backend(200, "webpki" to tsa("digicert"), "ots" to otsEntry(ots())), ALL))
+        assertFalse(stored("digicert.webpki.tsr").exists(), "the fixture has no nonce, the request had one")
+        assertTrue(stored(AcquisitionTimestamper.OTS_FILE).isFile)
     }
 
     @Test
     fun `reply without the requested nonce is rejected`() {
-        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(acquisition(), backend(200, "webpki" to tsa("digicert")), ALL) }
+        assertEquals(0, AcquisitionTimestamper.request(acquisition(), backend(200, "webpki" to tsa("digicert")), ALL))
+        assertFalse(stored("digicert.webpki.tsr").exists())
     }
 
     @Test

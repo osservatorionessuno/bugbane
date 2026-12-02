@@ -7,11 +7,12 @@ against the manifest digest they attest.
 
 Checks, in order: every artifact listed in hashes.csv is present with the listed sha256;
 the commitment (META-INF/timestamps/ers-root.sha256, the RFC 4998 hash-tree root over every
-artifact, the manifest and the index; older exports: sha256(hashes.csv)) matches the archive;
+artifact, the manifest and the index) matches the archive;
 the ASiC-E container and its evidence-record manifests are consistent; each RFC 3161 token
-was granted over the commitment and, with openssl available, its signature and chain verify
-against --ca-file (defaults to certifi's Mozilla bundle); an eIDAS token's signer was a granted
-qualified time-stamp service at the token's time on a given --trusted-list; the OpenTimestamps
+was granted over the commitment and, with openssl available, its signature verifies: for
+webpki tokens chaining to --ca-file (defaults to certifi's Mozilla bundle), for eIDAS tokens
+with the signer as anchor, that signer being a granted qualified time-stamp service at the
+token's time on a given --trusted-list; the OpenTimestamps
 proof commits to the commitment and is pending or anchored in a Bitcoin block. The evidence
 records themselves (RFC 4998) are checked for presence; validate them with BouncyCastle or EU DSS.
 
@@ -109,25 +110,18 @@ def proofs_dir(names):
 
 
 def check_commitment(z, names, objects, report):
-    """The value every proof attests: the ERS root (ers-root.sha256) or, for older exports, sha256(hashes.csv)."""
+    """The value every proof attests: the ERS root in ers-root.sha256, recomputed from the archive."""
     d = proofs_dir(names)
-    if d + "ers-root.sha256" in names:
-        stated = z.read(d + "ers-root.sha256").decode().strip().lower()
-        root = ers_root(objects.values())
-        if stated == root:
-            report.ok("commitment", "RFC 4998 root over %d data objects = %s" % (len(objects), root))
-        else:
-            report.fail("commitment", "ers-root.sha256 is %s, the archive's data objects give %s" % (stated[:16], root[:16]))
-        return stated
-    if d + "hashes.csv.sha256" in names:
-        stated = z.read(d + "hashes.csv.sha256").decode().strip().lower()
-        if stated == objects["hashes.csv"]:
-            report.ok("commitment", "sha256(hashes.csv) = %s (pre-ERS export)" % stated)
-        else:
-            report.fail("commitment", "hashes.csv.sha256 differs from sha256(hashes.csv)")
-        return stated
-    report.skip("commitment", "no proofs in export")
-    return None
+    if d + "ers-root.sha256" not in names:
+        report.skip("commitment", "no proofs in export")
+        return None
+    stated = z.read(d + "ers-root.sha256").decode().strip().lower()
+    root = ers_root(objects.values())
+    if stated == root:
+        report.ok("commitment", "RFC 4998 root over %d data objects = %s" % (len(objects), root))
+    else:
+        report.fail("commitment", "ers-root.sha256 is %s, the archive's data objects give %s" % (stated[:16], root[:16]))
+    return stated
 
 
 def check_container(z, names, objects, report):
@@ -136,7 +130,7 @@ def check_container(z, names, objects, report):
     if first == "mimetype" and z.read("mimetype").strip() == b"application/vnd.etsi.asic-e+zip":
         report.ok("container", "ASiC-E: mimetype is the first entry")
     else:
-        report.skip("container", "no ASiC-E mimetype entry (pre-ERS export)")
+        report.fail("container", "mimetype is not the first entry")
     import xml.etree.ElementTree as ET
     import base64
     A = "{http://uri.etsi.org/02918/v1.2.1#}"
@@ -232,23 +226,27 @@ def parse_token(der):
     }
 
 
-def openssl_verify(der, digest, ca_file):
+def openssl_verify(der, digest, ca_file, partial_chain=False):
+    """`openssl ts -verify` of the token's signature over `digest`, chaining to `ca_file`; with
+    `partial_chain` the anchor may be the signer itself (an eIDAS signer taken from a trusted list)."""
     if not shutil.which("openssl"):
         return None, "openssl not on PATH"
     with tempfile.NamedTemporaryFile(suffix=".tsr", delete=False) as f:
         f.write(der)
     try:
-        r = subprocess.run(["openssl", "ts", "-verify", "-digest", digest, "-sha256", "-in", f.name, "-CAfile", ca_file],
-                           capture_output=True, text=True)
+        cmd = ["openssl", "ts", "-verify", "-digest", digest, "-sha256", "-in", f.name, "-CAfile", ca_file]
+        if partial_chain:
+            cmd.append("-partial_chain")
+        r = subprocess.run(cmd, capture_output=True, text=True)
     finally:
         os.unlink(f.name)
     if "Verification: OK" in r.stdout:
-        return True, "signature and chain verify against %s" % os.path.basename(ca_file)
+        return True, "signature verifies" + ("" if partial_chain else " and chains to %s" % os.path.basename(ca_file))
     return False, (r.stderr.strip().splitlines() or ["openssl ts -verify failed"])[-1][:160]
 
 
-def check_tokens(z, names, digest, args, report):
-    units = load_trusted_lists(args.trusted_list) if args.trusted_list else None
+def check_tokens(z, names, digest, ca_file, trusted_lists, report):
+    units = load_trusted_lists(trusted_lists) if trusted_lists else None
     d = proofs_dir(names)
     tokens = sorted(n for n in names if n.startswith(d) and n.endswith(".tsr"))
     if not tokens:
@@ -274,15 +272,28 @@ def check_tokens(z, names, digest, args, report):
         if pool == "eidas":
             if units is None:
                 report.skip(label, base + "; qualified status not checked (no --trusted-list)")
+                continue
+            q = qualified_at(units, t["signer_sha256"], t["time"])
+            if not q:
+                report.fail(label, base + "; signer was not a granted qualified time-stamp service at that time on the given lists")
+                continue
+            # The listed signer is the trust anchor; the token must carry its signature.
+            with tempfile.NamedTemporaryFile(suffix=".pem", delete=False, mode="w") as f:
+                f.write(_pem(t["signer_der"]))
+            try:
+                ok, detail = openssl_verify(der, digest, f.name, partial_chain=True)
+            finally:
+                os.unlink(f.name)
+            territory, svc, since = q
+            qualified = "qualified: %s listed '%s' as granted at that time (since %s)" % (territory, svc, since.date())
+            if ok is None:
+                report.skip(label, base + "; " + qualified + "; " + detail)
+            elif ok:
+                report.ok(label, base + "; " + detail + "; " + qualified)
             else:
-                q = qualified_at(units, t["signer_sha256"], t["time"])
-                if q:
-                    territory, svc, since = q
-                    report.ok(label, base + "; qualified: %s listed '%s' as granted at that time (since %s)" % (territory, svc, since.date()))
-                else:
-                    report.fail(label, base + "; signer was not a granted qualified time-stamp service at that time on the given lists")
+                report.fail(label, base + "; " + detail)
         else:
-            ca = args.ca_file or default_ca_file()
+            ca = ca_file or default_ca_file()
             if not ca:
                 report.skip(label, base + "; chain not checked (no --ca-file and no certifi)")
                 continue
@@ -400,22 +411,15 @@ def check_ots(z, names, digest, report):
             report.fail(label, "commits to the digest but does not parse as an OpenTimestamps proof: %s" % e)
 
 
-class Options:
-    def __init__(self, ca_file=None, trusted_list=()):
-        self.ca_file = ca_file
-        self.trusted_list = list(trusted_list)
-
-
 def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
     """Library entry point: returns a Report; `report.failed` says whether anything failed."""
-    args = Options(ca_file, trusted_lists)
     report = Report()
     try:
         z = zipfile.ZipFile(io.BytesIO(decrypt(path, passphrase)))
     except Exception as e:
         report.fail("decrypt", str(e))
         return report
-    run_checks(z, args, report)
+    run_checks(z, ca_file, list(trusted_lists), report)
     return report
 
 
@@ -431,14 +435,14 @@ def main():
     return finish(report, args)
 
 
-def run_checks(z, args, report):
+def run_checks(z, ca_file, trusted_lists, report):
     names = set(z.namelist())
     objects = check_artifacts(z, names, report)
     if objects:
         digest = check_commitment(z, names, objects, report)
         check_container(z, names, objects, report)
         if digest:
-            check_tokens(z, names, digest, args, report)
+            check_tokens(z, names, digest, ca_file, trusted_lists, report)
             check_ots(z, names, digest, report)
 
 

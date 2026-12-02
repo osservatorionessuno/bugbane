@@ -16,6 +16,8 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
+import android.util.Log
+import org.bouncycastle.tsp.TimeStampRequest
 import org.bouncycastle.tsp.TimeStampResponse
 import org.bouncycastle.util.encoders.Hex
 import org.json.JSONObject
@@ -50,6 +52,10 @@ object AcquisitionTimestamper {
     const val PATH = "/v1/timestamp"
     const val OTS_FILE = "opentimestamps.ots"
     const val OTS = "ots"
+    private const val TAG = "AcquisitionTimestamper"
+
+    /** Names the gateway hands out (TSAs, calendars) and that end up in paths and file names. */
+    val NAME = Regex("[a-z0-9-]{1,32}")
 
     /** RFC 3161 pools the backend draws from. `webpki` verifies with a browser root store, `eidas` with the EU trusted lists. */
     val POOLS = listOf("webpki", "eidas")
@@ -113,33 +119,41 @@ object AcquisitionTimestamper {
         val body = JSONObject(String(reply.body, Charsets.UTF_8))
         for (kind in want) {
             val entry = body.optJSONObject(kind) ?: continue
-            val target: File
-            val bytes: ByteArray
-            if (kind == OTS) {
-                bytes = Base64.getDecoder().decode(entry.optString(OTS).ifEmpty { continue })
-                val digestAt = OTS_HEADER.size
-                require(
-                    bytes.size > digestAt + imprint.size &&
-                        bytes.copyOfRange(0, digestAt).contentEquals(OTS_HEADER) &&
-                        bytes.copyOfRange(digestAt, digestAt + imprint.size).contentEquals(imprint)
-                ) { "bad ots proof" }
-                target = File(dir, OTS_FILE)
-            } else {
-                val der = entry.optString("tsr").ifEmpty { continue }
-                val name = entry.getString("tsa")
-                require(name.matches(Regex("[a-z0-9-]{1,32}"))) { "bad tsa name" }
-                bytes = Base64.getDecoder().decode(der)
-                val tsr = TimeStampResponse(bytes)
-                tsr.validate(tsq)
-                val token = tsr.timeStampToken ?: continue
-                val signer = token.certificates.getMatches(null).firstOrNull { token.sid.match(it) } ?: continue
-                token.validate(JcaSimpleSignerInfoVerifierBuilder().build(signer))
-                target = File(dir, "$name.$kind.tsr")
-            }
-            if (target.exists()) continue
-            target.writeBytes(bytes)
-            stored++
+            // One kind failing validation must not cost the others in the same reply.
+            runCatching { store(dir, kind, entry, imprint, tsq) }
+                .onSuccess { if (it) stored++ }
+                .onFailure { Log.w(TAG, "Rejected $kind reply: ${it.message}") }
         }
         return stored
+    }
+
+    /** Validates one reply entry and writes it unless the file exists; returns whether a file was written. */
+    private fun store(dir: File, kind: String, entry: JSONObject, imprint: ByteArray, tsq: TimeStampRequest): Boolean {
+        val target: File
+        val bytes: ByteArray
+        if (kind == OTS) {
+            bytes = Base64.getDecoder().decode(entry.optString(OTS).ifEmpty { return false })
+            val digestAt = OTS_HEADER.size
+            require(
+                bytes.size > digestAt + imprint.size &&
+                    bytes.copyOfRange(0, digestAt).contentEquals(OTS_HEADER) &&
+                    bytes.copyOfRange(digestAt, digestAt + imprint.size).contentEquals(imprint)
+            ) { "bad ots proof" }
+            target = File(dir, OTS_FILE)
+        } else {
+            val der = entry.optString("tsr").ifEmpty { return false }
+            val name = entry.getString("tsa")
+            require(name.matches(NAME)) { "bad tsa name" }
+            bytes = Base64.getDecoder().decode(der)
+            val tsr = TimeStampResponse(bytes)
+            tsr.validate(tsq)
+            val token = tsr.timeStampToken ?: return false
+            val signer = token.certificates.getMatches(null).firstOrNull { token.sid.match(it) } ?: return false
+            token.validate(JcaSimpleSignerInfoVerifierBuilder().build(signer))
+            target = File(dir, "$name.$kind.tsr")
+        }
+        if (target.exists()) return false
+        target.writeBytes(bytes)
+        return true
     }
 }

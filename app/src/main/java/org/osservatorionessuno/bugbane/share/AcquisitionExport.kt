@@ -28,16 +28,15 @@ fun exportFileName(acquisitionDir: File): String =
     "acquisition-${acquisitionDir.name.substringBefore('-')}.zip.age"
 
 /**
- * Passphrase re-wrap of an at-rest acquisition archive, with the timestamp proofs
- * from [TIMESTAMPS_DIR] appended as `timestamps/<file>` entries: rewrites the
- * ~200-byte age header to a scrypt recipient, copies the encrypted payload
- * verbatim up to the ZIP's central directory and re-encrypts only that tail with
- * the proofs added. Shared by the file export ([writeTo] into the SAF
- * destination) and the share provider (streams [writeTo], answers a SIZE query
- * with [size]); both must use the same [proofs] snapshot.
+ * Export of an at-rest acquisition archive to a passphrase. Without proofs it is the verbatim
+ * re-wrap: a new age header for the scrypt recipient, the encrypted payload copied as is. With
+ * proofs it is a new age file under a fresh key and nonce whose ZIP holds the archive's entries
+ * plus `META-INF/` (see [proofs]). Shared by the file export ([writeTo] into the SAF destination)
+ * and the share provider (streams [writeTo], answers a SIZE query with [size]); both must use the
+ * same [proofs] snapshot.
  *
- * Callers supply the unlocked acquisition [AgeIdentity] — obtaining it is what
- * triggers the biometric/passphrase gate (see [AcquisitionIdentityVault]).
+ * Callers supply the unlocked acquisition [AgeIdentity] — obtaining it is what triggers the
+ * biometric/passphrase gate (see [AcquisitionIdentityVault]).
  */
 object AcquisitionExport {
     private const val TAG = "AcquisitionExport"
