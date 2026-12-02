@@ -36,10 +36,13 @@ import java.util.Base64
 object AcquisitionTimestamper {
     const val PATH = "/v1/timestamp"
     const val OTS_FILE = "opentimestamps.ots"
-    private const val OTS = "ots"
+    const val OTS = "ots"
 
-    /** Pools the backend draws from; one token of each is needed. `webpki` verifies with a browser root store, `eidas` with the EU trusted lists. */
+    /** RFC 3161 pools the backend draws from. `webpki` verifies with a browser root store, `eidas` with the EU trusted lists. */
     val POOLS = listOf("webpki", "eidas")
+
+    /** Every proof kind, in display order: the pools plus the OpenTimestamps proof. */
+    val KINDS = POOLS + OTS
 
     // Detached proof header: magic, version 1, sha256 op, then the 32-byte digest.
     private val OTS_HEADER = "\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1)
@@ -51,12 +54,16 @@ object AcquisitionTimestamper {
         return POOLS.filter { pool -> names.none { it.endsWith(".$pool.tsr") } } + listOfNotNull(OTS.takeUnless { File(dir, OTS_FILE).isFile })
     }
 
-    /** True once the OTS proof and one RFC 3161 token per pool in [POOLS] are stored. */
-    fun complete(acquisitionDir: File): Boolean = missing(acquisitionDir).isEmpty()
+    /** True once every kind in [kinds] is stored. */
+    fun complete(acquisitionDir: File, kinds: List<String>): Boolean = missing(acquisitionDir).none { it in kinds }
 
-    /** Asks for the missing kinds; returns how many new proofs were stored. Throws [IOException] when the backend is unreachable. */
-    fun request(acquisitionDir: File, transport: UpdateTransport, nonce: BigInteger? = BigInteger(64, SecureRandom())): Int {
-        val want = missing(acquisitionDir)
+    /**
+     * Asks for the kinds in [kinds] that are still missing; returns how many new proofs were
+     * stored, without any request when nothing is missing. Throws [IOException] when the backend
+     * is unreachable.
+     */
+    fun request(acquisitionDir: File, transport: UpdateTransport, kinds: List<String>, nonce: BigInteger? = BigInteger(64, SecureRandom())): Int {
+        val want = missing(acquisitionDir).filter { it in kinds }
         if (want.isEmpty()) return 0
         val dir = File(acquisitionDir, TIMESTAMPS_DIR)
         val imprint = Hex.decode(File(dir, HASHES_DIGEST_FILE).readText().trim())

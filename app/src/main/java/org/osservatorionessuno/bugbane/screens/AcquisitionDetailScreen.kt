@@ -47,6 +47,16 @@ import org.osservatorionessuno.bugbane.share.AcquisitionExport
 import org.osservatorionessuno.bugbane.share.exportFileName
 import org.osservatorionessuno.libmvt.common.AlertLevel
 import org.json.JSONObject
+import org.bouncycastle.tsp.TimeStampResponse
+import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
+import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import androidx.compose.material3.Card
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Row
 import java.io.File
 import java.text.DateFormat
 import java.time.Instant
@@ -418,6 +428,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
                     text = stringResource(org.osservatorionessuno.bugbane.R.string.acquisition_details_size, Utils.formatBytes(size)),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                 )
+                TimestampsCard(acquisitionDir)
                 Button(
                     onClick = { startAnalysis() },
                     enabled = processing == ProcessingState.OFF,
@@ -987,5 +998,62 @@ private fun ModuleIssues(index: AcquisitionIndex?) {
                 )
             }
         }
+    }
+}
+
+/** One line per proof kind: who issued it and when, pending, or off; hidden for acquisitions without a digest. */
+@Composable
+private fun TimestampsCard(acquisitionDir: File) {
+    val context = LocalContext.current
+    var rows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(acquisitionDir) {
+        rows = withContext(Dispatchers.IO) { timestampRows(context, acquisitionDir) }
+    }
+    if (rows.isEmpty()) return
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.acquisition_timestamps_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium)
+            )
+            rows.forEach { (label, state) ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        text = state,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun timestampRows(context: android.content.Context, acquisitionDir: File): List<Pair<String, String>> {
+    val dir = File(acquisitionDir, TIMESTAMPS_DIR)
+    if (!File(dir, HASHES_DIGEST_FILE).isFile) return emptyList()
+    val wanted = TimestampPrefs.wanted(context)
+    val files = dir.list().orEmpty()
+    val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+    fun pendingOrOff(kind: String) = context.getString(if (kind in wanted) R.string.acquisition_timestamps_pending else R.string.acquisition_timestamps_off)
+    return AcquisitionTimestamper.KINDS.map { kind ->
+        val label = context.getString(
+            when (kind) {
+                "webpki" -> R.string.acquisition_timestamps_webpki
+                "eidas" -> R.string.acquisition_timestamps_eidas
+                else -> R.string.acquisition_timestamps_ots
+            }
+        )
+        val state = if (kind == AcquisitionTimestamper.OTS) {
+            if (File(dir, AcquisitionTimestamper.OTS_FILE).isFile) context.getString(R.string.acquisition_timestamps_ots_pending) else pendingOrOff(kind)
+        } else {
+            val token = files.firstOrNull { it.endsWith(".$kind.tsr") }
+            if (token == null) pendingOrOff(kind) else {
+                val at = runCatching { TimeStampResponse(File(dir, token).readBytes()).timeStampToken?.timeStampInfo?.genTime }.getOrNull()
+                context.getString(R.string.acquisition_timestamps_token, token.substringBefore('.'), at?.let { fmt.format(it.toInstant()) } ?: "?")
+            }
+        }
+        label to state
     }
 }
