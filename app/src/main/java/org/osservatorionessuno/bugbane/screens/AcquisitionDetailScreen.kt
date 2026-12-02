@@ -49,6 +49,7 @@ import org.osservatorionessuno.libmvt.common.AlertLevel
 import org.json.JSONObject
 import org.bouncycastle.tsp.TimeStampResponse
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.RevocationCollector
 import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
@@ -1048,8 +1049,11 @@ private fun timestampRows(context: android.content.Context, acquisitionDir: File
         val state = if (kind == AcquisitionTimestamper.OTS) {
             if (File(dir, AcquisitionTimestamper.OTS_FILE).isFile) context.getString(R.string.acquisition_timestamps_ots_pending) else pendingOrOff(kind)
         } else {
-            val token = files.firstOrNull { it.endsWith(".$kind.tsr") }
-            if (token == null) pendingOrOff(kind) else {
+            val token = AcquisitionTimestamper.usableToken(files, kind)
+            val revoked = files.firstOrNull { it.endsWith(".$kind" + RevocationCollector.REVOKED_SUFFIX) }
+            if (token == null && revoked != null) {
+                context.getString(R.string.acquisition_timestamps_revoked, revoked.substringBefore('.'), File(dir, revoked).readText().trim().take(10))
+            } else if (token == null) pendingOrOff(kind) else {
                 val bytes = File(dir, token).readBytes()
                 val at = runCatching { TimeStampResponse(bytes).timeStampToken?.timeStampInfo?.genTime }.getOrNull()
                 val issued = context.getString(R.string.acquisition_timestamps_token, token.substringBefore('.'), at?.let { fmt.format(it.toInstant()) } ?: "?")

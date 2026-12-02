@@ -29,13 +29,17 @@ class RevocationWorker(appContext: Context, params: WorkerParameters) : Coroutin
         val dir = File(inputData.getString(KEY_DIR) ?: return@withContext Result.failure())
         if (!File(dir, TIMESTAMPS_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
         val attempt = inputData.getInt(KEY_ATTEMPT, 1)
-        val settled = try {
+        val outcome = try {
             RevocationCollector.collect(dir, OhttpTransport())
         } catch (e: Exception) {
             Log.w(TAG, "Revocation data for ${dir.name} failed, will try again", e)
-            false
+            RevocationCollector.Outcome(settled = false, newlyRevoked = emptyList())
         }
-        if (!settled && attempt < MAX_ATTEMPTS) enqueue(applicationContext, dir, attempt + 1, ExistingWorkPolicy.REPLACE)
+        if (outcome.newlyRevoked.isNotEmpty()) {
+            Log.w(TAG, "Revoked signer for ${outcome.newlyRevoked} in ${dir.name}; asking for a replacement token")
+            TimestampWorker.enqueue(applicationContext, dir)
+        }
+        if (!outcome.settled && attempt < MAX_ATTEMPTS) enqueue(applicationContext, dir, attempt + 1, ExistingWorkPolicy.REPLACE)
         Result.success()
     }
 

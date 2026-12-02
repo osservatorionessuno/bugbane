@@ -44,6 +44,7 @@ class Report:
         self.items.append({"check": check, "status": status, "detail": detail})
 
     def ok(self, check, detail=""): self.add(check, "ok", detail)
+    def warn(self, check, detail=""): self.add(check, "warn", detail)
     def fail(self, check, detail=""): self.add(check, "FAIL", detail)
     def skip(self, check, detail=""): self.add(check, "skipped", detail)
 
@@ -206,13 +207,17 @@ def parse_token(der):
     info = signed["encap_content_info"]["content"].parsed
     imprint = info["message_imprint"]
     sid = signed["signer_infos"][0]["sid"]
-    signer = None
+    signer = issuer = None
     certs = signed["certificates"] if signed["certificates"].native else []
     if sid.name == "issuer_and_serial_number":
         for c in certs:
             cert = c.chosen
             if cert.serial_number == sid.chosen["serial_number"].native and cert.issuer == sid.chosen["issuer"]:
                 signer = cert
+        if signer is not None:
+            for c in certs:
+                if c.chosen.subject == signer.issuer and c.chosen is not signer:
+                    issuer = c.chosen
     return {
         "status": status,
         "algorithm": imprint["hash_algorithm"]["algorithm"].native,
@@ -221,6 +226,9 @@ def parse_token(der):
         "policy": info["policy"].native,
         "signer_cn": signer.subject.native.get("common_name") if signer else None,
         "signer_sha256": hashlib.sha256(signer.dump()).hexdigest() if signer else None,
+        "signer_der": signer.dump() if signer else None,
+        "issuer_der": issuer.dump() if issuer else None,
+        "serial": signer.serial_number if signer else None,
     }
 
 
@@ -262,7 +270,7 @@ def check_tokens(z, names, digest, args, report):
             report.fail(label, "imprint %s:%s is not the commitment" % (t["algorithm"], t["digest"][:16]))
             continue
         base = "%s at %s, over the commitment" % (t["signer_cn"] or "unknown signer", when)
-        revocation_lines(z, names, name, report)
+        revocation_lines(z, names, name, t, report)
         if pool == "eidas":
             if units is None:
                 report.skip(label, base + "; qualified status not checked (no --trusted-list)")
@@ -287,27 +295,70 @@ def check_tokens(z, names, digest, args, report):
                 report.fail(label, base + "; " + detail)
 
 
-def revocation_lines(z, names, token_name, report):
-    """List the revocation data collected for a token's chain levels; dates only, not validated."""
+def _pem(der):
+    import base64
+    return "-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(der).decode() + "-----END CERTIFICATE-----\n"
+
+
+def revocation_lines(z, names, token_name, token, report):
+    """Evaluate the revocation data collected for the signer (level 0) with openssl: a verified CRL
+    listing the signer, or a verified OCSP 'revoked', fails the token if dated before its time and
+    is reported otherwise. Higher levels are listed with their dates only."""
     from asn1crypto import crl as asn1crl, ocsp as asn1ocsp
     base = token_name[:-len(".tsr")]
-    found = []
-    for name in sorted(n for n in names if n.startswith(base + ".L") and (n.endswith(".crl") or n.endswith(".ocsp"))):
-        level = name[len(base) + 2:].split(".")[0]
-        try:
-            if name.endswith(".crl"):
-                when = asn1crl.CertificateList.load(z.read(name))["tbs_cert_list"]["this_update"].native
-                found.append("L%s CRL %s" % (level, when.strftime("%Y-%m-%d")))
-            else:
-                resp = asn1ocsp.OCSPResponse.load(z.read(name))
-                basic = resp["response_bytes"]["response"].parsed
-                status = basic["tbs_response_data"]["responses"][0]["cert_status"].name
-                when = basic["tbs_response_data"]["produced_at"].native
-                found.append("L%s OCSP %s %s" % (level, status, when.strftime("%Y-%m-%d")))
-        except Exception as e:
-            found.append("L%s %s unparseable" % (level, name.rsplit(".", 1)[1]))
-    if found:
-        report.ok(base.rsplit("/", 1)[-1] + " revocation", "collected, not validated: " + "; ".join(found))
+    label = base.rsplit("/", 1)[-1] + " revocation"
+    found, revoked = [], None
+    with tempfile.TemporaryDirectory() as d:
+        issuer = signer = None
+        if token.get("signer_der") and token.get("issuer_der"):
+            signer = os.path.join(d, "signer.pem"); open(signer, "w").write(_pem(token["signer_der"]))
+            issuer = os.path.join(d, "issuer.pem"); open(issuer, "w").write(_pem(token["issuer_der"]))
+        for name in sorted(n for n in names if n.startswith(base + ".L") and (n.endswith(".crl") or n.endswith(".ocsp"))):
+            level = name[len(base) + 2:].split(".")[0]
+            data = z.read(name)
+            path = os.path.join(d, name.rsplit("/", 1)[-1]); open(path, "wb").write(data)
+            try:
+                if name.endswith(".crl"):
+                    when = asn1crl.CertificateList.load(data)["tbs_cert_list"]["this_update"].native
+                    note = "L%s CRL %s" % (level, when.strftime("%Y-%m-%d"))
+                    if level == "0" and issuer and shutil.which("openssl"):
+                        r = subprocess.run(["openssl", "crl", "-inform", "DER", "-in", path, "-CAfile", issuer, "-noout"], capture_output=True, text=True)
+                        if "verify OK" in r.stderr + r.stdout:
+                            serial = token["serial"]
+                            for entry in asn1crl.CertificateList.load(data)["tbs_cert_list"]["revoked_certificates"]:
+                                if entry["user_certificate"].native == serial:
+                                    revoked = entry["revocation_date"].native
+                                    note += " lists the signer, revoked %s" % revoked.strftime("%Y-%m-%d")
+                            note += " (verified)" if revoked is None else ""
+                        else:
+                            note += " (signature not verified)"
+                else:
+                    resp = asn1ocsp.OCSPResponse.load(data)
+                    basic = resp["response_bytes"]["response"].parsed
+                    single = basic["tbs_response_data"]["responses"][0]
+                    status = single["cert_status"].name
+                    when = basic["tbs_response_data"]["produced_at"].native
+                    note = "L%s OCSP %s %s" % (level, status, when.strftime("%Y-%m-%d"))
+                    if level == "0" and issuer and signer and shutil.which("openssl"):
+                        r = subprocess.run(["openssl", "ocsp", "-respin", path, "-issuer", issuer, "-cert", signer, "-CAfile", issuer, "-no_nonce"], capture_output=True, text=True)
+                        out = r.stdout + r.stderr
+                        if "Response verify OK" in out:
+                            if status == "revoked":
+                                revoked = single["cert_status"].chosen["revocation_time"].native
+                            note += " (verified)"
+                        else:
+                            note += " (signature not verified)"
+                found.append(note)
+            except Exception as e:
+                found.append("L%s %s unparseable" % (level, name.rsplit(".", 1)[1]))
+    if not found:
+        return
+    if revoked is not None and revoked <= token["time"]:
+        report.fail(label, "signer revoked on %s, before the token: " % revoked.strftime("%Y-%m-%d") + "; ".join(found))
+    elif revoked is not None:
+        report.warn(label, "signer revoked on %s, after the token; the token holds only with the other proofs: " % revoked.strftime("%Y-%m-%d") + "; ".join(found))
+    else:
+        report.ok(label, "; ".join(found))
 
 
 def default_ca_file():

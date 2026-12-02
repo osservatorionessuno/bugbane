@@ -81,12 +81,16 @@ object AcquisitionTimestamper {
         true
     }.getOrDefault(false)
 
-    /** Proof kinds not yet stored for [acquisitionDir]: pools without a token, plus [OTS] without the proof. */
+    /** Proof kinds not yet stored for [acquisitionDir]: pools without an unrevoked token, plus [OTS] without the proof. */
     fun missing(acquisitionDir: File): List<String> {
         val dir = File(acquisitionDir, TIMESTAMPS_DIR)
         val names = dir.list().orEmpty()
-        return POOLS.filter { pool -> names.none { it.endsWith(".$pool.tsr") } } + listOfNotNull(OTS.takeUnless { File(dir, OTS_FILE).isFile })
+        return POOLS.filter { pool -> usableToken(names, pool) == null } + listOfNotNull(OTS.takeUnless { File(dir, OTS_FILE).isFile })
     }
+
+    /** A stored token of [pool] whose signer is not known to be revoked, or null. */
+    fun usableToken(names: Array<out String>, pool: String): String? =
+        names.filter { it.endsWith(".$pool.tsr") }.sorted().firstOrNull { it.removeSuffix(".tsr") + RevocationCollector.REVOKED_SUFFIX !in names }
 
     /** True once every kind in [kinds] is stored. */
     fun complete(acquisitionDir: File, kinds: List<String>): Boolean = missing(acquisitionDir).none { it in kinds }
