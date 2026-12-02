@@ -39,7 +39,11 @@ class TimestampWorker(appContext: Context, params: WorkerParameters) : Coroutine
             }
         }
         when {
-            AcquisitionTimestamper.complete(dir, kinds) -> Result.success()
+            AcquisitionTimestamper.complete(dir, kinds) -> {
+                // Revocation data is only useful once dated after the tokens: a day later, by its own job.
+                RevocationWorker.enqueue(applicationContext, dir)
+                Result.success()
+            }
             runAttemptCount + 1 >= MAX_ATTEMPTS -> Result.failure().also { Log.w(TAG, "Giving up timestamping ${dir.name}") }
             else -> Result.retry()
         }

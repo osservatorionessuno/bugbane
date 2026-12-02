@@ -262,6 +262,7 @@ def check_tokens(z, names, digest, args, report):
             report.fail(label, "imprint %s:%s is not the commitment" % (t["algorithm"], t["digest"][:16]))
             continue
         base = "%s at %s, over the commitment" % (t["signer_cn"] or "unknown signer", when)
+        revocation_lines(z, names, name, report)
         if pool == "eidas":
             if units is None:
                 report.skip(label, base + "; qualified status not checked (no --trusted-list)")
@@ -284,6 +285,29 @@ def check_tokens(z, names, digest, args, report):
                 report.ok(label, base + "; " + detail)
             else:
                 report.fail(label, base + "; " + detail)
+
+
+def revocation_lines(z, names, token_name, report):
+    """List the revocation data collected for a token's chain levels; dates only, not validated."""
+    from asn1crypto import crl as asn1crl, ocsp as asn1ocsp
+    base = token_name[:-len(".tsr")]
+    found = []
+    for name in sorted(n for n in names if n.startswith(base + ".L") and (n.endswith(".crl") or n.endswith(".ocsp"))):
+        level = name[len(base) + 2:].split(".")[0]
+        try:
+            if name.endswith(".crl"):
+                when = asn1crl.CertificateList.load(z.read(name))["tbs_cert_list"]["this_update"].native
+                found.append("L%s CRL %s" % (level, when.strftime("%Y-%m-%d")))
+            else:
+                resp = asn1ocsp.OCSPResponse.load(z.read(name))
+                basic = resp["response_bytes"]["response"].parsed
+                status = basic["tbs_response_data"]["responses"][0]["cert_status"].name
+                when = basic["tbs_response_data"]["produced_at"].native
+                found.append("L%s OCSP %s %s" % (level, status, when.strftime("%Y-%m-%d")))
+        except Exception as e:
+            found.append("L%s %s unparseable" % (level, name.rsplit(".", 1)[1]))
+    if found:
+        report.ok(base.rsplit("/", 1)[-1] + " revocation", "collected, not validated: " + "; ".join(found))
 
 
 def default_ca_file():

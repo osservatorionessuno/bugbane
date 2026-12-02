@@ -20,6 +20,7 @@ What is checked and what each line means:
 | `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
 | `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
+| `<tsa>.<pool> revocation` | the CRLs and OCSP responses the app collected for each chain level (`L0` is the signer) a day or more after the token, with their dates; listed, not validated |
 | `opentimestamps.ots` | the OpenTimestamps proof commits to the digest; pending until the calendar anchors it, then the Bitcoin block height is shown |
 
 Trusted lists are the official EU source for qualified status: the list of lists is at
