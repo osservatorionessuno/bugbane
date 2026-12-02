@@ -32,7 +32,7 @@ object OtsCompleter {
         val proof = pendingFile.readBytes()
         val pending = pending(proof) ?: return true // not something this code can complete; leave it to the verifier
         val reply = transport.get("/v1/ots/${pending.calendar}/${pending.commitment.joinToString("") { "%02x".format(it) }}")
-        if (reply.statusCode != 200) return false
+        if (reply.statusCode != 200 || reply.body.size > RevocationCollector.MAX_BYTES) return false
         val completed = proof.copyOfRange(0, pending.attestationAt) + reply.body
         if (bitcoinHeight(completed) == null) return false
         done.writeBytes(completed)
@@ -43,7 +43,8 @@ object OtsCompleter {
     fun pending(proof: ByteArray): Pending? = walk(proof) { tag, payload, msg, at ->
         if (tag.contentEquals(PENDING)) {
             val uri = String(varbytes(payload, 0).first, Charsets.UTF_8)
-            Pending(URI(uri).host.substringBefore('.'), msg, at)
+            val calendar = URI(uri).host.substringBefore('.')
+            if (calendar.matches(AcquisitionTimestamper.NAME)) Pending(calendar, msg, at) else null
         } else null
     }
 

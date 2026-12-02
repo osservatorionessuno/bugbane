@@ -15,11 +15,11 @@ What is checked and what each line means:
 | line | meaning |
 |---|---|
 | `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches |
-| `commitment` | `META-INF/timestamps/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to. Older exports: sha256 of `hashes.csv` |
+| `commitment` | `META-INF/timestamps/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to |
 | `container` | the export is an ETSI ASiC-E container, `mimetype` first |
 | `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
-| `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
+| `<tsa>.eidas.tsr` | the token was granted over the commitment, its signer is listed as a granted qualified time-stamp service on the given national trusted list at the token's time, and the signature verifies with that listed signer as the anchor; together that makes it a qualified electronic time stamp under eIDAS |
 | `<tsa>.<pool> revocation` | the CRLs and OCSP responses the app collected per chain level (`L0` is the signer) a day or more after the token. Level 0 is evaluated: the CRL's signature is verified against the issuing CA and searched for the signer's serial, the OCSP response is verified and read. A revocation dated before the token fails it; one dated after is a warning. Higher levels are listed with dates |
 | `opentimestamps.ots` | the OpenTimestamps proof as received: commits to the commitment, pending at the named calendar |
 | `opentimestamps.bitcoin.ots` | the completed proof: commits to the commitment and is anchored in the shown Bitcoin block; confirm the block header against any node or explorer |
@@ -39,7 +39,7 @@ Doing it by hand, without this script:
 
 ```sh
 age -d -o a.zip acquisition-XXXX.zip.age && unzip a.zip -d a
-T=a/META-INF/timestamps                                  # older exports: a/timestamps
+T=a/META-INF/timestamps
 openssl ts -verify -digest $(cat $T/ers-root.sha256) -sha256 -in $T/<tsa>.webpki.tsr -CAfile /etc/ssl/cert.pem
 openssl ts -reply -in $T/<tsa>.eidas.tsr -text           # signer, time, policy
 ```

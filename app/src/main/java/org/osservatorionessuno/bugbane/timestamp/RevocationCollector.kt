@@ -1,5 +1,6 @@
 package org.osservatorionessuno.bugbane.timestamp
 
+import android.util.Log
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.KeyPurposeId
@@ -33,6 +34,10 @@ import java.util.Date
  */
 object RevocationCollector {
     const val REVOKED_SUFFIX = ".revoked"
+    private const val TAG = "RevocationCollector"
+
+    /** Real CRLs and OCSP responses for these chains are under 1 KB; anything bigger is not stored. */
+    const val MAX_BYTES = 1 shl 20
     private val digests = JcaDigestCalculatorProviderBuilder().build()
 
     class Outcome(val settled: Boolean, val newlyRevoked: List<String>)
@@ -45,10 +50,15 @@ object RevocationCollector {
         for (file in dir.listFiles().orEmpty().filter { it.name.endsWith(".tsr") }.sortedBy { it.name }) {
             val token = runCatching { TimeStampResponse(file.readBytes()).timeStampToken }.getOrNull() ?: continue
             val tsa = file.name.substringBefore('.')
-            if (!tsa.matches(Regex("[a-z0-9-]{1,32}"))) continue
+            if (!tsa.matches(AcquisitionTimestamper.NAME)) continue
             val base = file.name.removeSuffix(".tsr")
             val genTime = token.timeStampInfo.genTime
             val chain = chain(token.certificates.getMatches(null).map { it as X509CertificateHolder }, token.sid::match)
+            if (chain.size < 2) {
+                // Nothing to verify revocation data against; the verifier can fetch the issuer by its AIA pointer.
+                Log.w(TAG, "${file.name} carries no issuing CA certificate; revocation not collected")
+                continue
+            }
             for ((level, cert) in chain.withIndex()) {
                 val issuer = chain.getOrNull(level + 1) ?: cert
                 val crl = File(dir, "$base.L$level.crl")
@@ -122,6 +132,7 @@ object RevocationCollector {
     private fun fetchCrl(transport: UpdateTransport, tsa: String, level: Int, target: File): Boolean {
         val reply = runCatching { transport.get("/v1/crl/$tsa/$level") }.getOrNull() ?: return true
         if (reply.statusCode == 404) return false
+        if (reply.body.size > MAX_BYTES) return true
         val date = runCatching { X509CRLHolder(reply.body).thisUpdate }.getOrNull() ?: return true
         val stored = target.takeIf { it.isFile }?.let { runCatching { X509CRLHolder(it.readBytes()).thisUpdate }.getOrNull() }
         if (stored == null || stored.before(date)) target.writeBytes(reply.body)
@@ -135,6 +146,7 @@ object RevocationCollector {
         }.getOrNull() ?: return false
         val reply = runCatching { transport.post("/v1/ocsp/$tsa/$level", "application/ocsp-request", request) }.getOrNull() ?: return true
         if (reply.statusCode == 404) return false
+        if (reply.body.size > MAX_BYTES) return true
         val date = producedAt(reply.body) ?: return true
         val stored = target.takeIf { it.isFile }?.let { producedAt(it.readBytes()) }
         if (stored == null || stored.before(date)) target.writeBytes(reply.body)
