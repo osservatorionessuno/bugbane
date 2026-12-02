@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Verify a Bugbane export offline: artifacts against hashes.csv, and the timestamp proofs
+against the manifest digest they attest.
+
+    bugbane_verify.py acquisition-XXXX.zip.age --passphrase "..." [--ca-file roots.pem]
+                      [--trusted-list BE.xml --trusted-list ES.xml] [--json]
+
+Checks, in order: every artifact listed in hashes.csv is present with the listed sha256;
+timestamps/hashes.csv.sha256 equals sha256(hashes.csv); each RFC 3161 token was granted over
+that digest and, with openssl available, its signature and chain verify against --ca-file
+(defaults to certifi's Mozilla bundle); an eIDAS token's signer is a granted qualified
+time-stamp service on a given --trusted-list; the OpenTimestamps proof commits to the digest
+and is pending or anchored in a Bitcoin block.
+
+Exit status 0 when nothing failed (skipped checks are reported, not counted as failures).
+Needs: pyrage, asn1crypto. Optional: openssl on PATH, certifi, opentimestamps-client.
+"""
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from datetime import datetime, timezone
+
+OTS_HEADER = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94\x01\x08"
+TSL_NS = "{http://uri.etsi.org/02231/v2#}"
+
+
+class Report:
+    def __init__(self):
+        self.items = []
+
+    def add(self, check, status, detail=""):
+        self.items.append({"check": check, "status": status, "detail": detail})
+
+    def ok(self, check, detail=""): self.add(check, "ok", detail)
+    def fail(self, check, detail=""): self.add(check, "FAIL", detail)
+    def skip(self, check, detail=""): self.add(check, "skipped", detail)
+
+    @property
+    def failed(self):
+        return any(i["status"] == "FAIL" for i in self.items)
+
+
+def decrypt(path, passphrase):
+    data = open(path, "rb").read()
+    if data.startswith(b"age-encryption.org/v1"):
+        import pyrage
+        return pyrage.passphrase.decrypt(data, passphrase)
+    return data
+
+
+def check_artifacts(z, names, report):
+    if "hashes.csv" not in names:
+        report.fail("hashes.csv", "missing")
+        return None
+    manifest = z.read("hashes.csv")
+    ok = missing = mismatch = 0
+    for row in csv.reader(io.StringIO(manifest.decode("utf-8"))):
+        if len(row) != 2:
+            continue
+        name, digest = row
+        if name not in names:
+            missing += 1
+            continue
+        h = hashlib.sha256()
+        with z.open(name) as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() == digest.lower():
+            ok += 1
+        else:
+            mismatch += 1
+    detail = "%d artifacts match" % ok + (", %d missing" % missing if missing else "") + (", %d MISMATCH" % mismatch if mismatch else "")
+    (report.fail if (missing or mismatch) else report.ok)("artifacts vs hashes.csv", detail)
+    return hashlib.sha256(manifest).hexdigest()
+
+
+def load_trusted_lists(paths):
+    """sha256(cert DER) -> (territory, service name, granted since) for granted QTST services."""
+    import base64
+    import xml.etree.ElementTree as ET
+    units = {}
+    for path in paths:
+        root = ET.parse(path).getroot()
+        territory = root.findtext(".//%sSchemeTerritory" % TSL_NS) or os.path.basename(path)
+        for tsp in root.iter(TSL_NS + "TrustServiceProvider"):
+            for svc in tsp.iter(TSL_NS + "TSPService"):
+                for info in [svc.find(TSL_NS + "ServiceInformation")] + list(svc.iter(TSL_NS + "ServiceHistoryInstance")):
+                    if info is None or not info.findtext(TSL_NS + "ServiceTypeIdentifier", "").endswith("/TSA/QTST"):
+                        continue
+                    if not info.findtext(TSL_NS + "ServiceStatus", "").endswith("/granted"):
+                        continue
+                    name = (info.findtext("%sServiceName/%sName" % (TSL_NS, TSL_NS)) or "?").strip()
+                    since = info.findtext(TSL_NS + "StatusStartingTime", "")
+                    for c in info.iter(TSL_NS + "X509Certificate"):
+                        units[hashlib.sha256(base64.b64decode(c.text)).hexdigest()] = (territory, name, since)
+    return units
+
+
+def parse_token(der):
+    from asn1crypto import tsp
+    resp = tsp.TimeStampResp.load(der)
+    status = resp["status"]["status"].native
+    token = resp["time_stamp_token"]
+    signed = token["content"]
+    info = signed["encap_content_info"]["content"].parsed
+    imprint = info["message_imprint"]
+    sid = signed["signer_infos"][0]["sid"].chosen
+    signer = None
+    for c in signed["certificates"]:
+        cert = c.chosen
+        if cert.serial_number == sid["serial_number"].native and cert.issuer == sid["issuer"]:
+            signer = cert
+    return {
+        "status": status,
+        "algorithm": imprint["hash_algorithm"]["algorithm"].native,
+        "digest": imprint["hashed_message"].native.hex(),
+        "time": info["gen_time"].native,
+        "policy": info["policy"].native,
+        "signer_cn": signer.subject.native.get("common_name") if signer else None,
+        "signer_sha256": hashlib.sha256(signer.dump()).hexdigest() if signer else None,
+    }
+
+
+def openssl_verify(der, digest, ca_file):
+    if not shutil.which("openssl"):
+        return None, "openssl not on PATH"
+    with tempfile.NamedTemporaryFile(suffix=".tsr", delete=False) as f:
+        f.write(der)
+    try:
+        r = subprocess.run(["openssl", "ts", "-verify", "-digest", digest, "-sha256", "-in", f.name, "-CAfile", ca_file],
+                           capture_output=True, text=True)
+    finally:
+        os.unlink(f.name)
+    if "Verification: OK" in r.stdout:
+        return True, "signature and chain verify against %s" % os.path.basename(ca_file)
+    return False, (r.stderr.strip().splitlines() or ["openssl ts -verify failed"])[-1][:160]
+
+
+def check_tokens(z, names, digest, args, report):
+    units = load_trusted_lists(args.trusted_list) if args.trusted_list else None
+    tokens = sorted(n for n in names if n.startswith("timestamps/") and n.endswith(".tsr"))
+    if not tokens:
+        report.skip("rfc3161 tokens", "none in export")
+    for name in tokens:
+        label = name.split("/", 1)[1]
+        pool = label.split(".")[-2] if label.count(".") >= 2 else "?"
+        der = z.read(name)
+        try:
+            t = parse_token(der)
+        except Exception as e:
+            report.fail(label, "unparseable: %s" % e)
+            continue
+        when = t["time"].strftime("%Y-%m-%d %H:%M:%S UTC")
+        if t["status"] not in ("granted", "granted_with_mods"):
+            report.fail(label, "status %s" % t["status"])
+            continue
+        if t["algorithm"] != "sha256" or t["digest"] != digest:
+            report.fail(label, "imprint %s:%s is not the manifest digest" % (t["algorithm"], t["digest"][:16]))
+            continue
+        base = "%s at %s, over the manifest digest" % (t["signer_cn"] or "unknown signer", when)
+        if pool == "eidas":
+            if units is None:
+                report.skip(label, base + "; qualified status not checked (no --trusted-list)")
+            elif t["signer_sha256"] in units:
+                territory, svc, since = units[t["signer_sha256"]]
+                report.ok(label, base + "; qualified: %s lists '%s' as granted since %s" % (territory, svc, since[:10]))
+            else:
+                report.fail(label, base + "; signer not a granted qualified time-stamp service on the given lists")
+        else:
+            ca = args.ca_file or default_ca_file()
+            if not ca:
+                report.skip(label, base + "; chain not checked (no --ca-file and no certifi)")
+                continue
+            ok, detail = openssl_verify(der, digest, ca)
+            if ok is None:
+                report.skip(label, base + "; " + detail)
+            elif ok:
+                report.ok(label, base + "; " + detail)
+            else:
+                report.fail(label, base + "; " + detail)
+
+
+def default_ca_file():
+    try:
+        import certifi
+        return certifi.where()
+    except ImportError:
+        return None
+
+
+def check_ots(z, names, digest, report):
+    proofs = sorted(n for n in names if n.startswith("timestamps/") and n.endswith(".ots"))
+    if not proofs:
+        report.skip("opentimestamps", "none in export")
+    for name in proofs:
+        label = name.split("/", 1)[1]
+        data = z.read(name)
+        if not data.startswith(OTS_HEADER) or data[len(OTS_HEADER):len(OTS_HEADER) + 32].hex() != digest:
+            report.fail(label, "proof does not commit to the manifest digest")
+            continue
+        try:
+            from opentimestamps.core.timestamp import DetachedTimestampFile
+            from opentimestamps.core.serialize import BytesDeserializationContext
+            from opentimestamps.core.notary import BitcoinBlockHeaderAttestation, PendingAttestation
+            dtf = DetachedTimestampFile.deserialize(BytesDeserializationContext(data))
+            atts = [a for _, a in dtf.timestamp.all_attestations()]
+            blocks = [a.height for a in atts if isinstance(a, BitcoinBlockHeaderAttestation)]
+            pending = [a.uri for a in atts if isinstance(a, PendingAttestation)]
+            if blocks:
+                report.ok(label, "anchored in Bitcoin block %s (confirm the block header with any node or explorer)" % ", ".join(map(str, blocks)))
+            else:
+                report.ok(label, "commits to the digest; pending at %s (run `ots upgrade` once anchored)" % ", ".join(pending))
+        except ImportError:
+            report.ok(label, "commits to the digest; install opentimestamps-client to read attestations")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("export", help="acquisition-*.zip.age (or an already decrypted .zip)")
+    ap.add_argument("--passphrase", help="export passphrase (omit for a plain .zip)")
+    ap.add_argument("--ca-file", help="PEM bundle of roots for webpki tokens (default: certifi)")
+    ap.add_argument("--trusted-list", action="append", default=[], help="national trusted list XML, repeatable; needed for eidas tokens")
+    ap.add_argument("--json", action="store_true", help="machine-readable report")
+    args = ap.parse_args()
+
+    report = Report()
+    try:
+        z = zipfile.ZipFile(io.BytesIO(decrypt(args.export, args.passphrase or "")))
+    except Exception as e:
+        report.fail("decrypt", str(e))
+        return finish(report, args)
+    names = set(z.namelist())
+    digest = check_artifacts(z, names, report)
+    if digest:
+        stated = z.read("timestamps/hashes.csv.sha256").decode().strip().lower() if "timestamps/hashes.csv.sha256" in names else None
+        if stated is None:
+            report.skip("manifest digest", "no timestamps/ in export")
+        elif stated == digest:
+            report.ok("manifest digest", "timestamps/hashes.csv.sha256 == sha256(hashes.csv) = %s" % digest)
+        else:
+            report.fail("manifest digest", "timestamps/hashes.csv.sha256 differs from sha256(hashes.csv)")
+        check_tokens(z, names, digest, args, report)
+        check_ots(z, names, digest, report)
+    return finish(report, args)
+
+
+def finish(report, args):
+    if args.json:
+        print(json.dumps({"checked": datetime.now(timezone.utc).isoformat(), "failed": report.failed, "items": report.items}, indent=1))
+    else:
+        for i in report.items:
+            print("%-8s %-32s %s" % (i["status"], i["check"], i["detail"]))
+        print("RESULT:", "FAILED" if report.failed else "ok")
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
