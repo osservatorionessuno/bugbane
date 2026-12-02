@@ -21,7 +21,8 @@ What is checked and what each line means:
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
 | `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
 | `<tsa>.<pool> revocation` | the CRLs and OCSP responses the app collected per chain level (`L0` is the signer) a day or more after the token. Level 0 is evaluated: the CRL's signature is verified against the issuing CA and searched for the signer's serial, the OCSP response is verified and read. A revocation dated before the token fails it; one dated after is a warning. Higher levels are listed with dates |
-| `opentimestamps.ots` | the OpenTimestamps proof commits to the digest; pending until the calendar anchors it, then the Bitcoin block height is shown |
+| `opentimestamps.ots` | the OpenTimestamps proof as received: commits to the commitment, pending at the named calendar |
+| `opentimestamps.bitcoin.ots` | the completed proof: commits to the commitment and is anchored in the shown Bitcoin block; confirm the block header against any node or explorer |
 
 Trusted lists are the official EU source for qualified status: the list of lists is at
 https://ec.europa.eu/tools/lotl/eu-lotl.xml and points at each national list (Belgium:

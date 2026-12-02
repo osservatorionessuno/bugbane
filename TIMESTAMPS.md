@@ -64,7 +64,7 @@ flowchart LR
 | `AcquisitionRunner` | app, `qf` | writes `timestamps/ers-root.sha256` after the archive is closed |
 | `TimestampWorker` | app, `workers` | WorkManager job; requests the selected kinds that are still missing |
 | `AcquisitionTimestamper` | app, `timestamp` | builds the request, validates replies, stores proofs |
-| `RevocationCollector`, `RevocationWorker` | app, `timestamp`, `workers` | collect CRL and OCSP data per chain level, a day after the tokens, daily until settled |
+| `RevocationCollector`, `OtsCompleter`, `RevocationWorker` | app, `timestamp`, `workers` | a day after the tokens, then daily: collect CRL and OCSP data per chain level, evaluate the signer, complete the OTS proof |
 | `Evidence` | app, `qf/evidence` | RFC 4998 root, evidence records and ASiC manifests, via BouncyCastle `tsp.ers` |
 | `AcquisitionExport` | app, `share` | export with proofs appended as `META-INF/` entries |
 | gateway | lsd-infra, `vhost.conf.j2` | stateless relay to TSAs, calendars and CA services |
@@ -149,7 +149,8 @@ sequenceDiagram
 | artifacts, `hashes.csv`, `acquisition.json` | writer | data objects, androidqf layout |
 | `META-INF/timestamps/ers-root.sha256` | sidecar | commitment, hex |
 | `META-INF/timestamps/<tsa>.<pool>.tsr` | sidecar | `TimeStampResp`, DER, verbatim |
-| `META-INF/timestamps/opentimestamps.ots` | sidecar | OTS proof, pending until anchored |
+| `META-INF/timestamps/opentimestamps.ots` | sidecar | OTS proof as received, pending |
+| `META-INF/timestamps/opentimestamps.bitcoin.ots` | sidecar | the same proof completed with the calendar's continuation up to a Bitcoin block header attestation |
 | `META-INF/timestamps/<tsa>.<pool>.L<n>.crl`, `.ocsp` | sidecar | revocation data for chain level `n` of that token's signer (0 = signer), DER |
 | `META-INF/evidencerecord00N.ers` | export | RFC 4998 `EvidenceRecord`: the data group and token N as archive timestamp |
 | `META-INF/ASiCEvidenceRecordManifest00N.xml` | export | ETSI EN 319 162 manifest: data objects, digests, reference to record N |
@@ -235,7 +236,7 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 | export with evidence records and manifests | implemented |
 | offline verifier | implemented; evidence records and revocation data reported, not validated |
 | revocation data per chain level | implemented: collected daily after the tokens; signer status evaluated, replacement token requested on revocation |
-| OTS completion (Bitcoin attestation) | planned; gateway route exists |
+| OTS completion (Bitcoin attestation) | implemented: the daily job replays the pending proof to the calendar commitment, fetches the continuation via the gateway, splices and stores it |
 | ERS timestamp renewal before signer expiry | planned |
 | hash renewal (new digest algorithm) | not supported; needs the artifact bytes |
 | trusted-list mirror and in-app qualified-status check | planned |
