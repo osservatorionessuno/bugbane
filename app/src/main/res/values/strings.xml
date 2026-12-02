@@ -296,6 +296,7 @@
     <string name="acquisition_timestamps_token">%1$s, %2$s</string>
     <string name="acquisition_timestamps_pending">pending</string>
     <string name="acquisition_timestamps_ots_pending">received, waiting for Bitcoin</string>
+    <string name="acquisition_timestamps_ots_anchored">anchored in Bitcoin block %1$d</string>
     <string name="acquisition_timestamps_off">off</string>
     <string name="acquisition_timestamps_revoked">%1$s revoked on %2$s, replacement pending</string>
     <string name="acquisition_timestamps_chain_ok">verified against this device\'s root store</string>

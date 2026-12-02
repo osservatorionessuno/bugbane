@@ -49,6 +49,7 @@ import org.osservatorionessuno.libmvt.common.AlertLevel
 import org.json.JSONObject
 import org.bouncycastle.tsp.TimeStampResponse
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.OtsCompleter
 import org.osservatorionessuno.bugbane.timestamp.RevocationCollector
 import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
@@ -1047,7 +1048,12 @@ private fun timestampRows(context: android.content.Context, acquisitionDir: File
             }
         )
         val state = if (kind == AcquisitionTimestamper.OTS) {
-            if (File(dir, AcquisitionTimestamper.OTS_FILE).isFile) context.getString(R.string.acquisition_timestamps_ots_pending) else pendingOrOff(kind)
+            val height = File(dir, OtsCompleter.COMPLETED_FILE).takeIf { it.isFile }?.let { OtsCompleter.bitcoinHeight(it.readBytes()) }
+            when {
+                height != null -> context.getString(R.string.acquisition_timestamps_ots_anchored, height)
+                File(dir, AcquisitionTimestamper.OTS_FILE).isFile -> context.getString(R.string.acquisition_timestamps_ots_pending)
+                else -> pendingOrOff(kind)
+            }
         } else {
             val token = AcquisitionTimestamper.usableToken(files, kind)
             val revoked = files.firstOrNull { it.endsWith(".$kind" + RevocationCollector.REVOKED_SUFFIX) }
