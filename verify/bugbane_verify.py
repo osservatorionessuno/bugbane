@@ -309,6 +309,10 @@ def check_ots(z, names, digest, report):
             from opentimestamps.core.timestamp import DetachedTimestampFile
             from opentimestamps.core.serialize import BytesDeserializationContext
             from opentimestamps.core.notary import BitcoinBlockHeaderAttestation, PendingAttestation
+        except ImportError:
+            report.ok(label, "commits to the digest; install opentimestamps-client to read attestations")
+            continue
+        try:
             dtf = DetachedTimestampFile.deserialize(BytesDeserializationContext(data))
             atts = [a for _, a in dtf.timestamp.all_attestations()]
             blocks = [a.height for a in atts if isinstance(a, BitcoinBlockHeaderAttestation)]
@@ -317,8 +321,8 @@ def check_ots(z, names, digest, report):
                 report.ok(label, "anchored in Bitcoin block %s (confirm the block header with any node or explorer)" % ", ".join(map(str, blocks)))
             else:
                 report.ok(label, "commits to the digest; pending at %s (run `ots upgrade` once anchored)" % ", ".join(pending))
-        except ImportError:
-            report.ok(label, "commits to the digest; install opentimestamps-client to read attestations")
+        except Exception as e:
+            report.fail(label, "commits to the digest but does not parse as an OpenTimestamps proof: %s" % e)
 
 
 class Options:
