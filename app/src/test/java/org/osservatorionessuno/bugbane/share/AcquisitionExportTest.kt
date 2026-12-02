@@ -56,8 +56,10 @@ class AcquisitionExportTest {
         File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
         val token = tsa.stamp(root)
         File(sidecar, "fake.webpki.tsr").writeBytes(token)
-        // A pending OTS proof's shape: header, version, sha256 op, the root, then calendar ops.
-        File(sidecar, "opentimestamps.ots").writeBytes("\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1) + root + byteArrayOf(0, 0, 0))
+        // A minimal pending OTS proof: header, version, sha256 op, the root, then one pending attestation naming a calendar.
+        val uri = "https://alice.btc.calendar.opentimestamps.org".toByteArray()
+        val pending = byteArrayOf(0) + "\u0083\u00df\u00e3\u000d\u002e\u00f9\u000c\u008e".toByteArray(Charsets.ISO_8859_1) + byteArrayOf((uri.size + 1).toByte(), uri.size.toByte()) + uri
+        File(sidecar, "opentimestamps.ots").writeBytes("\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1) + root + pending)
 
         val proofs = AcquisitionExport.proofs(dir, id)
         assertEquals(
