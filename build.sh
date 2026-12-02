@@ -35,8 +35,8 @@ if [[ -z "$FDROID_VERSION" ]]; then
   echo "Error: could not read versionName from fastlane/fdroid/org.osservatorionessuno.bugbane${FILE_TAG_SUFFIX:-}.yml"
   exit 1
 fi
-if [[ "$VERSION" != "$FDROID_VERSION" ]]; then
-  echo "Error: versionName in app/build.gradle.kts ($VERSION) does not match versionName in fastlane/fdroid/org.osservatorionessuno.bugbane.yml ($FDROID_VERSION)"
+if [[ "$FDROID_VERSION" != *"$VERSION"* ]]; then
+  echo "Error: versionName in app/build.gradle.kts ($VERSION) is not contained in versionName in fastlane/fdroid/org.osservatorionessuno.bugbane${FILE_TAG_SUFFIX:-}.yml ($FDROID_VERSION)"
   exit 1
 fi
 TAG="${VERSION}${TAG_SUFFIX}"
