@@ -59,7 +59,7 @@ def trusted_list_for(signer_der, path):
 def export_with(token):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("META-INF/timestamps/fake.eidas.tsr", token)
+        z.writestr("META-INF/evidence/fake.eidas.tsr", token)
     return zipfile.ZipFile(io.BytesIO(buf.getvalue()))
 
 
@@ -85,12 +85,12 @@ def test_revocation_data_is_verified_against_the_issuer():
     t = v.parse_token(token)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("META-INF/timestamps/digicert.webpki.tsr", token)
-        z.writestr("META-INF/timestamps/digicert.webpki.L0.crl", fixture("digicert-L0.crl"))
-        z.writestr("META-INF/timestamps/digicert.webpki.L0.ocsp", fixture("digicert-L0.ocsp"))
+        z.writestr("META-INF/evidence/digicert.webpki.tsr", token)
+        z.writestr("META-INF/evidence/digicert.webpki.L0.crl", fixture("digicert-L0.crl"))
+        z.writestr("META-INF/evidence/digicert.webpki.L0.ocsp", fixture("digicert-L0.ocsp"))
     z = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
     r = v.Report()
-    v.revocation_lines(z, set(z.namelist()), "META-INF/timestamps/digicert.webpki.tsr", t, r)
+    v.revocation_lines(z, set(z.namelist()), "META-INF/evidence/digicert.webpki.tsr", t, r)
     assert r.items[0]["status"] == "ok"
     assert "L0 CRL" in r.items[0]["detail"] and "(verified)" in r.items[0]["detail"]
     assert "OCSP good" in r.items[0]["detail"]

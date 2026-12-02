@@ -15,11 +15,11 @@ import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
 
 /** One proof kind with its title, a line on what it is, and a switch. */
 @Composable
-fun TimestampKindRow(kind: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+fun EvidenceKindRow(kind: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val (title, desc) = when (kind) {
-        "webpki" -> R.string.settings_timestamps_webpki to R.string.settings_timestamps_webpki_desc
-        "eidas" -> R.string.settings_timestamps_eidas to R.string.settings_timestamps_eidas_desc
-        else -> R.string.settings_timestamps_ots to R.string.settings_timestamps_ots_desc
+        "webpki" -> R.string.settings_seal_webpki to R.string.settings_seal_webpki_desc
+        "eidas" -> R.string.settings_seal_eidas to R.string.settings_seal_eidas_desc
+        else -> R.string.settings_seal_ots to R.string.settings_seal_ots_desc
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.weight(1f)) {
@@ -35,4 +35,4 @@ fun TimestampKindRow(kind: String, checked: Boolean, onCheckedChange: (Boolean) 
 }
 
 /** The kinds in display order, for callers building a list of rows. */
-val TIMESTAMP_KINDS: List<String> get() = AcquisitionTimestamper.KINDS
+val EVIDENCE_KINDS: List<String> get() = AcquisitionTimestamper.KINDS

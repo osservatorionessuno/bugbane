@@ -11,7 +11,7 @@ enum class AppState(val step: Int) {
     // Once per install: check this device (user) or other devices (analyst).
     NeedRole(1),
     // Analysts only, once: which timestamp proofs to collect per acquisition.
-    NeedTimestamps(1),
+    NeedEvidenceSeal(1),
     // Beta builds only, right after the welcome screen.
     NeedBetaWarning(1),
     // Only on devices still exposed to the wireless-ADB bypass (CVE-2026-0073).

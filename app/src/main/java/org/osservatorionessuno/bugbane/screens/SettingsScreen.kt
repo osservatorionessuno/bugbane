@@ -1,9 +1,9 @@
 package org.osservatorionessuno.bugbane.screens
 
 import androidx.compose.material3.Switch
-import org.osservatorionessuno.bugbane.components.TIMESTAMP_KINDS
-import org.osservatorionessuno.bugbane.components.TimestampKindRow
-import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
+import org.osservatorionessuno.bugbane.components.EVIDENCE_KINDS
+import org.osservatorionessuno.bugbane.components.EvidenceKindRow
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -145,7 +145,7 @@ fun SettingsScreen() {
         ManageProtectionCard()
         Spacer(modifier = Modifier.height(16.dp))
 
-        TimestampsCard()
+        EvidenceSealCard()
         Spacer(modifier = Modifier.height(16.dp))
         RoleCard()
         Spacer(modifier = Modifier.height(16.dp))
@@ -524,33 +524,33 @@ private fun ChangeAcquisitionPasswordCard() {
 }
 
 @Composable
-private fun TimestampsCard() {
+private fun EvidenceSealCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Text(
-                text = stringResource(R.string.settings_timestamps_title),
+                text = stringResource(R.string.settings_seal_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.settings_timestamps_desc),
+                text = stringResource(R.string.settings_seal_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
             Spacer(modifier = Modifier.height(8.dp))
-            TIMESTAMP_KINDS.forEach { kind -> SettingsTimestampRow(kind) }
+            EVIDENCE_KINDS.forEach { kind -> SettingsEvidenceRow(kind) }
         }
     }
 }
 
 @Composable
-private fun SettingsTimestampRow(kind: String) {
+private fun SettingsEvidenceRow(kind: String) {
     val context = LocalContext.current
-    var on by remember { mutableStateOf(TimestampPrefs.isWanted(context, kind)) }
-    TimestampKindRow(kind, on) { on = it; TimestampPrefs.setWanted(context, kind, it) }
+    var on by remember { mutableStateOf(EvidencePrefs.isWanted(context, kind)) }
+    EvidenceKindRow(kind, on) { on = it; EvidencePrefs.setWanted(context, kind, it) }
 }
 
 @Composable

@@ -6,7 +6,7 @@ against the manifest digest they attest.
                       [--trusted-list BE.xml --trusted-list ES.xml] [--json]
 
 Checks, in order: every artifact listed in hashes.csv is present with the listed sha256;
-the commitment (META-INF/timestamps/ers-root.sha256, the RFC 4998 hash-tree root over every
+the commitment (META-INF/evidence/ers-root.sha256, the RFC 4998 hash-tree root over every
 artifact, the manifest and the index) matches the archive;
 the ASiC-E container and its evidence-record manifests are consistent; each RFC 3161 token
 was granted over the commitment and, with openssl available, its signature verifies: for
@@ -106,7 +106,7 @@ def ers_root(digests):
 
 
 def proofs_dir(names):
-    return "META-INF/timestamps/" if any(n.startswith("META-INF/timestamps/") for n in names) else "timestamps/"
+    return "META-INF/evidence/"
 
 
 def check_commitment(z, names, objects, report):

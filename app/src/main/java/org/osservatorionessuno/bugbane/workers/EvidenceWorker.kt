@@ -16,7 +16,7 @@ import org.osservatorionessuno.bugbane.timestamp.OtsCompleter
 import org.osservatorionessuno.bugbane.timestamp.RevocationCollector
 import org.osservatorionessuno.bugbane.update.OhttpTransport
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -26,10 +26,10 @@ import java.util.concurrent.TimeUnit
  * attestation of the OpenTimestamps proof. Runs once a day until everything is settled or
  * [MAX_ATTEMPTS] days have passed.
  */
-class RevocationWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+class EvidenceWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(inputData.getString(KEY_DIR) ?: return@withContext Result.failure())
-        if (!File(dir, TIMESTAMPS_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
+        if (!File(dir, EVIDENCE_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
         val attempt = inputData.getInt(KEY_ATTEMPT, 1)
         val outcome = try {
             RevocationCollector.collect(dir, OhttpTransport())
@@ -52,19 +52,19 @@ class RevocationWorker(appContext: Context, params: WorkerParameters) : Coroutin
     }
 
     companion object {
-        private const val TAG = "RevocationWorker"
+        private const val TAG = "EvidenceWorker"
         private const val KEY_DIR = "dir"
         private const val KEY_ATTEMPT = "attempt"
         private const val MAX_ATTEMPTS = 30
         private const val DELAY_HOURS = 24L
 
         fun enqueue(context: Context, acquisitionDir: File, attempt: Int = 1, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
-            val request = OneTimeWorkRequestBuilder<RevocationWorker>()
+            val request = OneTimeWorkRequestBuilder<EvidenceWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInitialDelay(DELAY_HOURS, TimeUnit.HOURS)
                 .setInputData(workDataOf(KEY_DIR to acquisitionDir.absolutePath, KEY_ATTEMPT to attempt))
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("revocation-${acquisitionDir.name}", policy, request)
+            WorkManager.getInstance(context).enqueueUniqueWork("evidence-${acquisitionDir.name}", policy, request)
         }
     }
 }

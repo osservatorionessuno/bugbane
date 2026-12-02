@@ -12,7 +12,7 @@ import org.osservatorionessuno.qf.storage.ArtifactHashes
 import org.osservatorionessuno.qf.storage.HASHES_FILE
 import org.osservatorionessuno.qf.storage.METADATA_FILE
 import java.security.MessageDigest
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import org.osservatorionessuno.qf.crypto.age.AgeIdentity
 import org.osservatorionessuno.qf.crypto.age.ScryptRecipient
 import java.io.File
@@ -54,9 +54,9 @@ object AcquisitionExport {
      * archive's root (an acquisition from before the hash tree) keeps its raw file only.
      */
     fun proofs(acquisitionDir: File, identity: AgeIdentity): List<AppendedEntry> {
-        val sidecar = File(acquisitionDir, TIMESTAMPS_DIR).listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
+        val sidecar = File(acquisitionDir, EVIDENCE_DIR).listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
         if (sidecar.isEmpty()) return emptyList()
-        val entries = sidecar.map { AppendedEntry("META-INF/$TIMESTAMPS_DIR/${it.name}", it.readBytes(), it.lastModified()) }.toMutableList()
+        val entries = sidecar.map { AppendedEntry("META-INF/$EVIDENCE_DIR/${it.name}", it.readBytes(), it.lastModified()) }.toMutableList()
         val objects = runCatching { dataObjects(File(acquisitionDir, ARCHIVE_FILE), identity) }
             .getOrElse { Log.w(TAG, "Archive unreadable, exporting raw proofs only", it); return entries }
         var n = 0

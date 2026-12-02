@@ -18,9 +18,9 @@ class AppendedExportTest {
     private val pass = "correct horse battery staple".toByteArray()
     private val recipient = ScryptRecipient(pass, logN = 10)
     private val extras = listOf(
-        AppendedEntry("timestamps/hashes.csv.sha256", "6af4bb1a".toByteArray(), 1_700_000_000_000L),
-        AppendedEntry("timestamps/digicert.webpki.tsr", ByteArray(6000) { (it * 7).toByte() }, 1_700_000_000_000L),
-        AppendedEntry("timestamps/opentimestamps.ots", ByteArray(300) { it.toByte() }, 1_700_000_000_000L),
+        AppendedEntry("META-INF/evidence/hashes.csv.sha256", "6af4bb1a".toByteArray(), 1_700_000_000_000L),
+        AppendedEntry("META-INF/evidence/digicert.webpki.tsr", ByteArray(6000) { (it * 7).toByte() }, 1_700_000_000_000L),
+        AppendedEntry("META-INF/evidence/opentimestamps.ots", ByteArray(300) { it.toByte() }, 1_700_000_000_000L),
     )
 
     private fun archive(id: X25519Identity, entries: List<Pair<String, ByteArray>>): File = tempAgeFile(
@@ -105,7 +105,7 @@ class AppendedExportTest {
 
     @Test
     fun `a local header beyond 4 GiB gets a ZIP64 extra in its central record`() {
-        val e = AppendedEntry("timestamps/x.tsr", byteArrayOf(1, 2, 3), 1_700_000_000_000L)
+        val e = AppendedEntry("META-INF/evidence/x.tsr", byteArrayOf(1, 2, 3), 1_700_000_000_000L)
         val far = 5L * 1024 * 1024 * 1024
         val rec = ZipTail.centrals(listOf(e), longArrayOf(far))
         fun le32(p: Int) = (0 until 4).sumOf { (rec[p + it].toLong() and 0xFF) shl (8 * it) }

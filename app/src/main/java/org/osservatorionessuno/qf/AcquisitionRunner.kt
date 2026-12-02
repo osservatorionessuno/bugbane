@@ -36,7 +36,7 @@ import org.osservatorionessuno.qf.storage.ACQUISITION_FREE_SPACE_RESERVE_BYTES
 import org.osservatorionessuno.qf.storage.COMMAND_LOG_FILE
 import org.osservatorionessuno.qf.storage.HASHES_FILE
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import org.osservatorionessuno.qf.storage.availableAcquisitionBytes
 import android.content.pm.PackageManager
 import java.security.MessageDigest
@@ -437,7 +437,7 @@ class AcquisitionRunner(
             }
             // The commitment the timestamp proofs will attest (requested later, once online).
             writer.commitment?.let { root ->
-                runCatching { File(acquisitionDir, TIMESTAMPS_DIR).apply { mkdirs() }.resolve(COMMITMENT_FILE).writeText(root) }
+                runCatching { File(acquisitionDir, EVIDENCE_DIR).apply { mkdirs() }.resolve(COMMITMENT_FILE).writeText(root) }
                     .onFailure { Log.e(TAG, "Failed to write $COMMITMENT_FILE", it) }
             }
 

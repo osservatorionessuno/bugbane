@@ -9,7 +9,7 @@ import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.libbhttp.BhttpResponse
 import org.osservatorionessuno.qf.evidence.FakeCa
 import org.osservatorionessuno.qf.evidence.FakeTsa
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.util.Date
 import java.io.File
 import java.io.InputStream
@@ -41,7 +41,7 @@ class RevocationCollectorTest {
 
     private fun ok(name: String) = 200 to fixture(name)
 
-    private fun sidecar(): File = File(tmp, TIMESTAMPS_DIR).apply { mkdirs(); File(this, "digicert.webpki.tsr").writeBytes(fixture("digicert.tsr")) }
+    private fun sidecar(): File = File(tmp, EVIDENCE_DIR).apply { mkdirs(); File(this, "digicert.webpki.tsr").writeBytes(fixture("digicert.tsr")) }
 
     @Test
     fun `every chain level is asked for, data dated after the token settles it, nothing is refetched`() {
@@ -79,7 +79,7 @@ class RevocationCollectorTest {
     // --- signer status, with a BouncyCastle test CA issuing the signer, CRLs and OCSP responses
 
     private fun stamped(ca: FakeCa, serial: Long): Pair<File, Date> {
-        val dir = File(tmp, TIMESTAMPS_DIR).apply { mkdirs() }
+        val dir = File(tmp, EVIDENCE_DIR).apply { mkdirs() }
         val tsa = FakeTsa(ca, serial)
         val at = Date(System.currentTimeMillis() - 3_600_000L)
         File(dir, "fake.webpki.tsr").writeBytes(tsa.stamp(ByteArray(32) { 1 }, at))

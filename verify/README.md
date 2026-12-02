@@ -15,7 +15,7 @@ What is checked and what each line means:
 | line | meaning |
 |---|---|
 | `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches |
-| `commitment` | `META-INF/timestamps/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to |
+| `commitment` | `META-INF/evidence/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to |
 | `container` | the export is an ETSI ASiC-E container, `mimetype` first |
 | `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
@@ -32,7 +32,7 @@ ones for the signers in the export and pass them with `--trusted-list`.
 To complete a pending Bitcoin proof once a few hours have passed:
 
 ```sh
-ots upgrade timestamps/opentimestamps.ots && ots verify timestamps/opentimestamps.ots
+ots upgrade evidence/opentimestamps.ots && ots verify evidence/opentimestamps.ots
 ```
 
 Doing it by hand, without this script:

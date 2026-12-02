@@ -13,30 +13,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.osservatorionessuno.bugbane.R
-import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
 
 /**
  * Analyst onboarding: which proof kinds to collect per acquisition. Every kind is proposed on
  * a real device and nothing on an emulator; Continue saves the switches as shown.
  */
 @Composable
-fun TimestampsPage(onContinue: () -> Unit) {
+fun EvidenceSealPage(onContinue: () -> Unit) {
     val context = LocalContext.current
-    val chosen = remember { mutableStateMapOf<String, Boolean>().apply { TIMESTAMP_KINDS.forEach { put(it, TimestampPrefs.suggestedForAnalyst(it)) } } }
+    val chosen = remember { mutableStateMapOf<String, Boolean>().apply { EVIDENCE_KINDS.forEach { put(it, EvidencePrefs.suggestedForAnalyst(it)) } } }
     SlideshowPageContent(
         page = SlideshowPageData(
-            title = stringResource(R.string.slideshow_timestamps_title),
-            description = stringResource(R.string.slideshow_timestamps_description),
+            title = stringResource(R.string.slideshow_seal_title),
+            description = stringResource(R.string.slideshow_seal_description),
             icon = Icons.Filled.Schedule,
             buttonText = stringResource(R.string.slideshow_button_continue),
         ),
         onClickContinue = {
-            TIMESTAMP_KINDS.forEach { TimestampPrefs.setWanted(context, it, chosen[it] == true) }
+            EVIDENCE_KINDS.forEach { EvidencePrefs.setWanted(context, it, chosen[it] == true) }
             onContinue()
         },
         middle = {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                TIMESTAMP_KINDS.forEach { kind -> TimestampKindRow(kind, chosen[kind] == true) { chosen[kind] = it } }
+                EVIDENCE_KINDS.forEach { kind -> EvidenceKindRow(kind, chosen[kind] == true) { chosen[kind] = it } }
             }
         },
     )
