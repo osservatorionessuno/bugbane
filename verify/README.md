@@ -1,0 +1,45 @@
+# Verifying a Bugbane export
+
+`bugbane_verify.py` checks an exported acquisition offline, with no account and no
+network: the artifacts against the manifest, and every timestamp proof against the
+manifest digest it attests.
+
+```sh
+pip install -r requirements.txt            # pyrage, asn1crypto (+ optional certifi, opentimestamps-client)
+python3 bugbane_verify.py acquisition-XXXX.zip.age --passphrase "the words from the share message" \
+    --trusted-list TSL-BE.xml --trusted-list TSL-ES.xml
+```
+
+What is checked and what each line means:
+
+| line | meaning |
+|---|---|
+| `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches |
+| `manifest digest` | `timestamps/hashes.csv.sha256` is the sha256 of `hashes.csv`; this is the value every proof commits to |
+| `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
+| `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
+| `opentimestamps.ots` | the OpenTimestamps proof commits to the digest; pending until the calendar anchors it, then the Bitcoin block height is shown |
+
+Trusted lists are the official EU source for qualified status: the list of lists is at
+https://ec.europa.eu/tools/lotl/eu-lotl.xml and points at each national list (Belgium:
+https://tsl.belgium.be/tsl-be.xml, Spain: https://tsl.digital.gob.es/TSL.xml). Download the
+ones for the signers in the export and pass them with `--trusted-list`.
+
+To complete a pending Bitcoin proof once a few hours have passed:
+
+```sh
+ots upgrade timestamps/opentimestamps.ots && ots verify timestamps/opentimestamps.ots
+```
+
+Doing it by hand, without this script:
+
+```sh
+age -d -o a.zip acquisition-XXXX.zip.age && unzip a.zip -d a
+sha256sum a/hashes.csv                                   # must equal a/timestamps/hashes.csv.sha256
+openssl ts -verify -digest $(cat a/timestamps/hashes.csv.sha256) -sha256 \
+    -in a/timestamps/<tsa>.webpki.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -reply -in a/timestamps/<tsa>.eidas.tsr -text   # signer, time, policy
+```
+
+Exit status is 0 when nothing failed. Checks that could not run, for example a missing
+trusted list, are reported as `skipped` and do not fail the run.
