@@ -14,6 +14,7 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
 import org.osservatorionessuno.bugbane.update.OhttpTransport
 import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
@@ -21,22 +22,24 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Fetches the timestamps for one acquisition once the device is online, retrying with backoff
- * until every proof is stored or [MAX_ATTEMPTS] runs out (about two days).
+ * Fetches the proof kinds the user asked for ([TimestampPrefs]) for one acquisition once the
+ * device is online, retrying with backoff until they are stored or [MAX_ATTEMPTS] runs out
+ * (about two days). Never enqueued, and never talks to the network, when no kind is wanted.
  */
 class TimestampWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(inputData.getString(KEY_DIR) ?: return@withContext Result.failure())
         if (!File(dir, TIMESTAMPS_DIR).resolve(HASHES_DIGEST_FILE).isFile) return@withContext Result.failure()
-        if (!AcquisitionTimestamper.complete(dir)) {
+        val kinds = TimestampPrefs.wanted(applicationContext)
+        if (!AcquisitionTimestamper.complete(dir, kinds)) {
             try {
-                Log.i(TAG, "Stored ${AcquisitionTimestamper.request(dir, OhttpTransport())} new timestamp proofs for ${dir.name}")
+                Log.i(TAG, "Stored ${AcquisitionTimestamper.request(dir, OhttpTransport(), kinds)} new timestamp proofs for ${dir.name}")
             } catch (e: Exception) {
                 Log.w(TAG, "Timestamping ${dir.name} failed", e)
             }
         }
         when {
-            AcquisitionTimestamper.complete(dir) -> Result.success()
+            AcquisitionTimestamper.complete(dir, kinds) -> Result.success()
             runAttemptCount + 1 >= MAX_ATTEMPTS -> Result.failure().also { Log.w(TAG, "Giving up timestamping ${dir.name}") }
             else -> Result.retry()
         }
@@ -48,6 +51,7 @@ class TimestampWorker(appContext: Context, params: WorkerParameters) : Coroutine
         private const val MAX_ATTEMPTS = 12
 
         fun enqueue(context: Context, acquisitionDir: File) {
+            if (TimestampPrefs.wanted(context).isEmpty()) return
             val request = OneTimeWorkRequestBuilder<TimestampWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)

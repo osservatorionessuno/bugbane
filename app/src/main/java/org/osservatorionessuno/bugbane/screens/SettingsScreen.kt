@@ -1,5 +1,8 @@
 package org.osservatorionessuno.bugbane.screens
 
+import androidx.compose.material3.Switch
+import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -141,6 +144,8 @@ fun SettingsScreen() {
         ManageProtectionCard()
         Spacer(modifier = Modifier.height(16.dp))
 
+        TimestampsCard()
+        Spacer(modifier = Modifier.height(16.dp))
         RoleCard()
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -515,6 +520,48 @@ private fun ChangeAcquisitionPasswordCard() {
             }
         },
     )
+}
+
+@Composable
+private fun TimestampsCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = stringResource(R.string.settings_timestamps_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_timestamps_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TimestampKindRow("webpki", R.string.settings_timestamps_webpki, R.string.settings_timestamps_webpki_desc)
+            TimestampKindRow("eidas", R.string.settings_timestamps_eidas, R.string.settings_timestamps_eidas_desc)
+            TimestampKindRow(AcquisitionTimestamper.OTS, R.string.settings_timestamps_ots, R.string.settings_timestamps_ots_desc)
+        }
+    }
+}
+
+@Composable
+private fun TimestampKindRow(kind: String, titleRes: Int, descRes: Int) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(TimestampPrefs.isWanted(context, kind)) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = stringResource(titleRes), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = stringResource(descRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+        }
+        Switch(checked = on, onCheckedChange = { on = it; TimestampPrefs.setWanted(context, kind, it) })
+    }
 }
 
 @Composable

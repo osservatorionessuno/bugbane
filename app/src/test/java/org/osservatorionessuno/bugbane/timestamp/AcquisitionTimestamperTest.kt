@@ -27,6 +27,7 @@ class AcquisitionTimestamperTest {
     @TempDir lateinit var tmp: File
 
     private val imprint = "6af4bb1a7795438f4174d4e91cd8dcc5cacb8be24549d2e6a8b9012bec821b62"
+    private val ALL = AcquisitionTimestamper.KINDS
 
     private fun fixture(name: String) = javaClass.getResourceAsStream("/timestamp/$name.tsr")!!.readBytes()
 
@@ -67,12 +68,12 @@ class AcquisitionTimestamperTest {
     fun `valid replies are verified and stored verbatim`() {
         val t = backend(200, "webpki" to tsa("digicert"), "eidas" to tsa("sectigo"), "ots" to otsEntry(ots()))
         assertEquals(listOf("webpki", "eidas", "ots"), AcquisitionTimestamper.missing(acquisition()))
-        assertEquals(3, AcquisitionTimestamper.request(tmp, t, nonce = null))
+        assertEquals(3, AcquisitionTimestamper.request(tmp, t, ALL, nonce = null))
         assertEquals("${AcquisitionTimestamper.PATH}?want=webpki,eidas,ots", t.path)
         assertTrue(stored("digicert.webpki.tsr").readBytes().contentEquals(fixture("digicert")))
         assertTrue(stored("sectigo.eidas.tsr").readBytes().contentEquals(fixture("sectigo")))
         assertTrue(stored(AcquisitionTimestamper.OTS_FILE).readBytes().contentEquals(ots()))
-        assertTrue(AcquisitionTimestamper.complete(tmp))
+        assertTrue(AcquisitionTimestamper.complete(tmp, ALL))
         // Same request openssl ts -query -sha256 -no_nonce -cert would send.
         val tsq = TimeStampRequest(t.posted)
         assertEquals(TSPAlgorithms.SHA256, tsq.messageImprintAlgOID)
@@ -84,36 +85,49 @@ class AcquisitionTimestamperTest {
     @Test
     fun `only the missing kinds are asked for, failures are retried later and files are never replaced`() {
         val first = backend(200, "webpki" to tsa("digicert"), "eidas" to error("belgium: HTTP 502; izenpe: HTTP 503"), "ots" to error("alice: HTTP 504"))
-        assertEquals(1, AcquisitionTimestamper.request(acquisition(), first, nonce = null))
+        assertEquals(1, AcquisitionTimestamper.request(acquisition(), first, ALL, nonce = null))
         assertEquals(listOf("eidas", "ots"), AcquisitionTimestamper.missing(tmp))
         val second = backend(200, "eidas" to tsa("sectigo"), "ots" to otsEntry(ots()), "webpki" to tsa("sectigo"))
-        assertEquals(2, AcquisitionTimestamper.request(tmp, second, nonce = null))
+        assertEquals(2, AcquisitionTimestamper.request(tmp, second, ALL, nonce = null))
         assertEquals("${AcquisitionTimestamper.PATH}?want=eidas,ots", second.path)
         assertFalse(stored("sectigo.webpki.tsr").exists())
-        assertTrue(AcquisitionTimestamper.complete(tmp))
+        assertTrue(AcquisitionTimestamper.complete(tmp, ALL))
         // Nothing missing: no request at all.
         val third = backend(200)
-        assertEquals(0, AcquisitionTimestamper.request(tmp, third, nonce = null))
+        assertEquals(0, AcquisitionTimestamper.request(tmp, third, ALL, nonce = null))
         assertNull(third.path)
         assertTrue(stored("sectigo.eidas.tsr").readBytes().contentEquals(fixture("sectigo")))
     }
 
     @Test
+    fun `only the wanted kinds are asked for, and none means no request`() {
+        val t = backend(200, "webpki" to tsa("digicert"), "eidas" to tsa("sectigo"), "ots" to otsEntry(ots()))
+        assertEquals(1, AcquisitionTimestamper.request(acquisition(), t, listOf("webpki"), nonce = null))
+        assertEquals("${AcquisitionTimestamper.PATH}?want=webpki", t.path)
+        assertTrue(AcquisitionTimestamper.complete(tmp, listOf("webpki")))
+        assertFalse(AcquisitionTimestamper.complete(tmp, ALL))
+        assertFalse(stored("sectigo.eidas.tsr").exists())
+        val none = backend(200, "eidas" to tsa("sectigo"))
+        assertEquals(0, AcquisitionTimestamper.request(tmp, none, emptyList(), nonce = null))
+        assertNull(none.path)
+    }
+
+    @Test
     fun `reply over a different imprint is rejected`() {
         val dir = acquisition(imprint.replace('6', '7'))
-        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "webpki" to tsa("digicert")), nonce = null) }
+        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "webpki" to tsa("digicert")), ALL, nonce = null) }
         assertFalse(stored("digicert.webpki.tsr").exists())
-        assertThrows(IllegalArgumentException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "ots" to otsEntry(ots())), nonce = null) }
+        assertThrows(IllegalArgumentException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "ots" to otsEntry(ots())), ALL, nonce = null) }
         assertFalse(stored(AcquisitionTimestamper.OTS_FILE).exists())
     }
 
     @Test
     fun `reply without the requested nonce is rejected`() {
-        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(acquisition(), backend(200, "webpki" to tsa("digicert"))) }
+        assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(acquisition(), backend(200, "webpki" to tsa("digicert")), ALL) }
     }
 
     @Test
     fun `backend error surfaces as IOException`() {
-        assertThrows(IOException::class.java) { AcquisitionTimestamper.request(acquisition(), backend(502), nonce = null) }
+        assertThrows(IOException::class.java) { AcquisitionTimestamper.request(acquisition(), backend(502), ALL, nonce = null) }
     }
 }
