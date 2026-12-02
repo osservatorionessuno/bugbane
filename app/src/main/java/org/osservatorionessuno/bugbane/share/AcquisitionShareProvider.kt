@@ -117,7 +117,7 @@ class AcquisitionShareProvider : ContentProvider() {
         fun enqueue(context: Context, acquisitionDir: File, identity: DestroyableAgeIdentity, passphrase: String, displayName: String): Uri {
             sweepStale()
             val id = UUID.randomUUID().toString()
-            pending[id] = PendingExport(acquisitionDir, AcquisitionExport.proofs(acquisitionDir), identity, passphrase, displayName, SystemClock.elapsedRealtime())
+            pending[id] = PendingExport(acquisitionDir, AcquisitionExport.proofs(acquisitionDir, identity), identity, passphrase, displayName, SystemClock.elapsedRealtime())
             // A timer enforces the TTL even if no later enqueue runs sweepStale.
             mainHandler.postDelayed(::sweepStale, PENDING_TTL_MS + 1_000)
             return Uri.parse("content://${context.packageName}$AUTHORITY_SUFFIX/$id")

@@ -50,7 +50,7 @@ import org.json.JSONObject
 import org.bouncycastle.tsp.TimeStampResponse
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
 import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
-import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -1032,7 +1032,7 @@ private fun TimestampsCard(acquisitionDir: File) {
 
 private fun timestampRows(context: android.content.Context, acquisitionDir: File): List<Pair<String, String>> {
     val dir = File(acquisitionDir, TIMESTAMPS_DIR)
-    if (!File(dir, HASHES_DIGEST_FILE).isFile) return emptyList()
+    if (!File(dir, COMMITMENT_FILE).isFile) return emptyList()
     val wanted = TimestampPrefs.wanted(context)
     val files = dir.list().orEmpty()
     val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
