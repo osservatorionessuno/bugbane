@@ -3,6 +3,9 @@ package org.osservatorionessuno.qf.storage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import org.bouncycastle.util.encoders.Hex
+import org.osservatorionessuno.qf.evidence.DigestData
+import org.osservatorionessuno.qf.evidence.Evidence
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -38,8 +41,12 @@ class EncryptedAcquisitionWriter(
     private val onArtifactOpened: ((path: String) -> Unit)? = null,
     private val onArtifact: ((path: String, bytes: Long, sha256: String?) -> Unit)? = null,
 ) : ArtifactSink {
-    private val writer = AgeZipArchiveWriter(FileOutputStream(File(acquisitionDir, ARCHIVE_FILE)), recipients, onFileKey)
+    private val writer = AgeZipArchiveWriter(FileOutputStream(File(acquisitionDir, ARCHIVE_FILE)), recipients, onFileKey).apply {
+        putStoredEntry(MIMETYPE_FILE, Evidence.MIMETYPE.toByteArray(Charsets.US_ASCII))
+    }
     private val writtenPaths = mutableSetOf<String>()
+    // Every data object the commitment covers: artifacts as hashed, then the manifest and the index.
+    private val objects = mutableListOf<DigestData>()
     private var indexWritten = false
     private val hashManifest = ByteArrayOutputStream()
     private var hashManifestArchived = false
@@ -48,8 +55,8 @@ class EncryptedAcquisitionWriter(
     /** True once a write hit the free-space reserve. */
     val outOfSpace: Boolean get() = guard.tripped
 
-    /** Hex sha256 of the archived [HASHES_FILE]; null until it is written (on index or close). */
-    var hashManifestSha256: String? = null
+    /** Hex RFC 4998 root over the archive's data objects; null until the index is written. */
+    var commitment: String? = null
         private set
 
     /** Proactively samples free space, tripping the guard if it is already low. */
@@ -67,6 +74,7 @@ class EncryptedAcquisitionWriter(
             // A truncated artifact's hash would be wrong; skip its manifest entry.
             if (!guard.tripped) {
                 hashManifest.write(ArtifactHashes.formatLine(name, sha256).toByteArray(Charsets.UTF_8))
+                objects += DigestData(name, Hex.decode(sha256))
             }
             onArtifact?.invoke(name, stream.bytesWritten, sha256.takeUnless { guard.tripped })
         }
@@ -94,6 +102,7 @@ class EncryptedAcquisitionWriter(
         check(writtenPaths.add(COMMAND_LOG_FILE)) { "command log already written" }
         DigestingOutputStream(writer.putEntry(COMMAND_LOG_FILE)) { sha256 ->
             hashManifest.write(ArtifactHashes.formatLine(COMMAND_LOG_FILE, sha256).toByteArray(Charsets.UTF_8))
+            objects += DigestData(COMMAND_LOG_FILE, Hex.decode(sha256))
         }.use { it.write(log) }
     }
 
@@ -106,12 +115,14 @@ class EncryptedAcquisitionWriter(
         writer.putEntry(METADATA_FILE).use { it.write(json) }
         indexWritten = true
         index.writeSidecar(acquisitionDir)
+        objects += DigestData(METADATA_FILE, MessageDigest.getInstance("SHA-256").digest(json))
+        commitment = Hex.toHexString(Evidence.root(objects))
     }
 
     private fun archiveHashManifestIfNeeded() {
         if (hashManifestArchived || hashManifest.size() == 0) return
         writer.putEntry(HASHES_FILE).use { hashManifest.writeTo(it) }
-        hashManifestSha256 = MessageDigest.getInstance("SHA-256").digest(hashManifest.toByteArray()).joinToString("") { "%02x".format(it) }
+        objects += DigestData(HASHES_FILE, MessageDigest.getInstance("SHA-256").digest(hashManifest.toByteArray()))
         hashManifestArchived = true
     }
 }

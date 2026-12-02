@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
 import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
 import org.osservatorionessuno.bugbane.update.OhttpTransport
-import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class TimestampWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(inputData.getString(KEY_DIR) ?: return@withContext Result.failure())
-        if (!File(dir, TIMESTAMPS_DIR).resolve(HASHES_DIGEST_FILE).isFile) return@withContext Result.failure()
+        if (!File(dir, TIMESTAMPS_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
         val kinds = TimestampPrefs.wanted(applicationContext)
         if (!AcquisitionTimestamper.complete(dir, kinds)) {
             try {

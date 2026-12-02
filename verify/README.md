@@ -15,7 +15,9 @@ What is checked and what each line means:
 | line | meaning |
 |---|---|
 | `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches |
-| `manifest digest` | `timestamps/hashes.csv.sha256` is the sha256 of `hashes.csv`; this is the value every proof commits to |
+| `commitment` | `META-INF/timestamps/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to. Older exports: sha256 of `hashes.csv` |
+| `container` | the export is an ETSI ASiC-E container, `mimetype` first |
+| `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
 | `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
 | `opentimestamps.ots` | the OpenTimestamps proof commits to the digest; pending until the calendar anchors it, then the Bitcoin block height is shown |
@@ -35,10 +37,9 @@ Doing it by hand, without this script:
 
 ```sh
 age -d -o a.zip acquisition-XXXX.zip.age && unzip a.zip -d a
-sha256sum a/hashes.csv                                   # must equal a/timestamps/hashes.csv.sha256
-openssl ts -verify -digest $(cat a/timestamps/hashes.csv.sha256) -sha256 \
-    -in a/timestamps/<tsa>.webpki.tsr -CAfile /etc/ssl/cert.pem
-openssl ts -reply -in a/timestamps/<tsa>.eidas.tsr -text   # signer, time, policy
+T=a/META-INF/timestamps                                  # older exports: a/timestamps
+openssl ts -verify -digest $(cat $T/ers-root.sha256) -sha256 -in $T/<tsa>.webpki.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -reply -in $T/<tsa>.eidas.tsr -text           # signer, time, policy
 ```
 
 Exit status is 0 when nothing failed. Checks that could not run, for example a missing

@@ -20,7 +20,7 @@ import org.bouncycastle.tsp.TimeStampResponse
 import org.bouncycastle.util.encoders.Hex
 import org.json.JSONObject
 import org.osservatorionessuno.bugbane.update.UpdateTransport
-import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import java.io.File
 import java.io.IOException
@@ -29,7 +29,7 @@ import java.security.SecureRandom
 import java.util.Base64
 
 /**
- * Timestamps for an acquisition, all over the sha256 of hashes.csv (read from [HASHES_DIGEST_FILE]).
+ * Timestamps for an acquisition, all over its commitment, the RFC 4998 root read from [COMMITMENT_FILE].
  * One TimeStampReq is POSTed over OHTTP to the backend, asking only for the proof kinds still
  * missing (`?want=webpki,eidas,ots`). The backend forwards it to one public RFC 3161 TSA per pool
  * (another of the pool on failure) and submits the same digest to OpenTimestamps, answering one
@@ -40,7 +40,7 @@ import java.util.Base64
  * digest; a file already there is never replaced, and a kind that failed is simply asked for again
  * on the next run.
  *
- * Verify offline with `openssl ts -verify -digest $(cat hashes.csv.sha256) -in <tsa>.webpki.tsr -CAfile <system roots>`;
+ * Verify offline with `openssl ts -verify -digest $(cat ers-root.sha256) -in <tsa>.webpki.tsr -CAfile <system roots>`;
  * a `.eidas.tsr` token is a qualified electronic time stamp whose signer is on an EU trusted list.
  * Once the calendar has anchored it in Bitcoin, `ots upgrade opentimestamps.ots && ots verify opentimestamps.ots`.
  * shortcut: the chain to a public root is the verifier's job (above); on-device checks only
@@ -100,7 +100,7 @@ object AcquisitionTimestamper {
         val want = missing(acquisitionDir).filter { it in kinds }
         if (want.isEmpty()) return 0
         val dir = File(acquisitionDir, TIMESTAMPS_DIR)
-        val imprint = Hex.decode(File(dir, HASHES_DIGEST_FILE).readText().trim())
+        val imprint = Hex.decode(File(dir, COMMITMENT_FILE).readText().trim())
         val tsq = TimeStampRequestGenerator().apply { setCertReq(true) }.generate(TSPAlgorithms.SHA256, imprint, nonce)
         val reply = transport.post("$PATH?want=${want.joinToString(",")}", "application/timestamp-query", tsq.encoded)
         if (reply.statusCode != 200) throw IOException("$PATH -> HTTP ${reply.statusCode}")

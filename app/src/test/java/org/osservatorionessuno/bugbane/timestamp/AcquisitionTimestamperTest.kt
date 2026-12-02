@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.libbhttp.BhttpResponse
-import org.osservatorionessuno.qf.storage.HASHES_DIGEST_FILE
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
 import java.io.File
 import java.io.IOException
@@ -58,7 +58,7 @@ class AcquisitionTimestamperTest {
 
     private fun acquisition(digest: String = imprint): File {
         File(tmp, TIMESTAMPS_DIR).mkdirs()
-        File(tmp, "$TIMESTAMPS_DIR/$HASHES_DIGEST_FILE").writeText(digest)
+        File(tmp, "$TIMESTAMPS_DIR/$COMMITMENT_FILE").writeText(digest)
         return tmp
     }
 

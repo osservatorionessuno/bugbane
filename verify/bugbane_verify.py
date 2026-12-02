@@ -6,11 +6,14 @@ against the manifest digest they attest.
                       [--trusted-list BE.xml --trusted-list ES.xml] [--json]
 
 Checks, in order: every artifact listed in hashes.csv is present with the listed sha256;
-timestamps/hashes.csv.sha256 equals sha256(hashes.csv); each RFC 3161 token was granted over
-that digest and, with openssl available, its signature and chain verify against --ca-file
-(defaults to certifi's Mozilla bundle); an eIDAS token's signer is a granted qualified
-time-stamp service on a given --trusted-list; the OpenTimestamps proof commits to the digest
-and is pending or anchored in a Bitcoin block.
+the commitment (META-INF/timestamps/ers-root.sha256, the RFC 4998 hash-tree root over every
+artifact, the manifest and the index; older exports: sha256(hashes.csv)) matches the archive;
+the ASiC-E container and its evidence-record manifests are consistent; each RFC 3161 token
+was granted over the commitment and, with openssl available, its signature and chain verify
+against --ca-file (defaults to certifi's Mozilla bundle); an eIDAS token's signer was a granted
+qualified time-stamp service at the token's time on a given --trusted-list; the OpenTimestamps
+proof commits to the commitment and is pending or anchored in a Bitcoin block. The evidence
+records themselves (RFC 4998) are checked for presence; validate them with BouncyCastle or EU DSS.
 
 Exit status 0 when nothing failed (skipped checks are reported, not counted as failures).
 Needs: pyrage, asn1crypto. Optional: openssl on PATH, certifi, opentimestamps-client.
@@ -57,30 +60,106 @@ def decrypt(path, passphrase):
     return data
 
 
+def sha256_entry(z, name):
+    h = hashlib.sha256()
+    with z.open(name) as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def check_artifacts(z, names, report):
+    """Returns the data objects as {name: sha256 hex}: every manifest entry (listed digest, verified), the manifest, the index."""
     if "hashes.csv" not in names:
         report.fail("hashes.csv", "missing")
         return None
     manifest = z.read("hashes.csv")
+    objects = {}
     ok = missing = mismatch = 0
     for row in csv.reader(io.StringIO(manifest.decode("utf-8"))):
         if len(row) != 2:
             continue
         name, digest = row
+        objects[name] = digest.lower()
         if name not in names:
             missing += 1
             continue
-        h = hashlib.sha256()
-        with z.open(name) as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() == digest.lower():
+        if sha256_entry(z, name) == digest.lower():
             ok += 1
         else:
             mismatch += 1
     detail = "%d artifacts match" % ok + (", %d missing" % missing if missing else "") + (", %d MISMATCH" % mismatch if mismatch else "")
     (report.fail if (missing or mismatch) else report.ok)("artifacts vs hashes.csv", detail)
-    return hashlib.sha256(manifest).hexdigest()
+    objects["hashes.csv"] = hashlib.sha256(manifest).hexdigest()
+    if "acquisition.json" in names:
+        objects["acquisition.json"] = sha256_entry(z, "acquisition.json")
+    return objects
+
+
+def ers_root(digests):
+    """RFC 4998 root for the archive's data objects as one data group: the sha256 of the sorted
+    sha256 digests concatenated (a single object is its own root)."""
+    leaves = sorted(bytes.fromhex(d) for d in digests)
+    return leaves[0].hex() if len(leaves) == 1 else hashlib.sha256(b"".join(leaves)).hexdigest()
+
+
+def proofs_dir(names):
+    return "META-INF/timestamps/" if any(n.startswith("META-INF/timestamps/") for n in names) else "timestamps/"
+
+
+def check_commitment(z, names, objects, report):
+    """The value every proof attests: the ERS root (ers-root.sha256) or, for older exports, sha256(hashes.csv)."""
+    d = proofs_dir(names)
+    if d + "ers-root.sha256" in names:
+        stated = z.read(d + "ers-root.sha256").decode().strip().lower()
+        root = ers_root(objects.values())
+        if stated == root:
+            report.ok("commitment", "RFC 4998 root over %d data objects = %s" % (len(objects), root))
+        else:
+            report.fail("commitment", "ers-root.sha256 is %s, the archive's data objects give %s" % (stated[:16], root[:16]))
+        return stated
+    if d + "hashes.csv.sha256" in names:
+        stated = z.read(d + "hashes.csv.sha256").decode().strip().lower()
+        if stated == objects["hashes.csv"]:
+            report.ok("commitment", "sha256(hashes.csv) = %s (pre-ERS export)" % stated)
+        else:
+            report.fail("commitment", "hashes.csv.sha256 differs from sha256(hashes.csv)")
+        return stated
+    report.skip("commitment", "no proofs in export")
+    return None
+
+
+def check_container(z, names, objects, report):
+    """ASiC-E conventions: mimetype first, and every evidence-record manifest names existing objects with the right digests and an existing record."""
+    first = z.namelist()[0] if z.namelist() else None
+    if first == "mimetype" and z.read("mimetype").strip() == b"application/vnd.etsi.asic-e+zip":
+        report.ok("container", "ASiC-E: mimetype is the first entry")
+    else:
+        report.skip("container", "no ASiC-E mimetype entry (pre-ERS export)")
+    import xml.etree.ElementTree as ET
+    import base64
+    A = "{http://uri.etsi.org/02918/v1.2.1#}"
+    D = "{http://www.w3.org/2000/09/xmldsig#}"
+    for name in sorted(n for n in names if n.startswith("META-INF/ASiCEvidenceRecordManifest")):
+        label = name.split("/", 1)[1]
+        root = ET.fromstring(z.read(name))
+        sig = root.find(A + "SigReference")
+        if sig is None or sig.get("URI") not in names:
+            report.fail(label, "names a missing evidence record")
+            continue
+        bad = []
+        n = 0
+        for ref in root.iter(A + "DataObjectReference"):
+            n += 1
+            uri = ref.get("URI")
+            want = base64.b64decode(ref.findtext(D + "DigestValue") or "").hex()
+            have = objects.get(uri) if uri in objects else (sha256_entry(z, uri) if uri in names else None)
+            if have != want:
+                bad.append(uri)
+        if bad:
+            report.fail(label, "digest mismatch for %s" % ", ".join(bad[:3]))
+        else:
+            report.ok(label, "%d data objects match; record %s present (validate it with BouncyCastle or EU DSS)" % (n, sig.get("URI").split("/")[-1]))
 
 
 def load_trusted_lists(paths):
@@ -162,11 +241,12 @@ def openssl_verify(der, digest, ca_file):
 
 def check_tokens(z, names, digest, args, report):
     units = load_trusted_lists(args.trusted_list) if args.trusted_list else None
-    tokens = sorted(n for n in names if n.startswith("timestamps/") and n.endswith(".tsr"))
+    d = proofs_dir(names)
+    tokens = sorted(n for n in names if n.startswith(d) and n.endswith(".tsr"))
     if not tokens:
         report.skip("rfc3161 tokens", "none in export")
     for name in tokens:
-        label = name.split("/", 1)[1]
+        label = name.rsplit("/", 1)[1]
         pool = label.split(".")[-2] if label.count(".") >= 2 else "?"
         der = z.read(name)
         try:
@@ -179,9 +259,9 @@ def check_tokens(z, names, digest, args, report):
             report.fail(label, "status %s" % t["status"])
             continue
         if t["algorithm"] != "sha256" or t["digest"] != digest:
-            report.fail(label, "imprint %s:%s is not the manifest digest" % (t["algorithm"], t["digest"][:16]))
+            report.fail(label, "imprint %s:%s is not the commitment" % (t["algorithm"], t["digest"][:16]))
             continue
-        base = "%s at %s, over the manifest digest" % (t["signer_cn"] or "unknown signer", when)
+        base = "%s at %s, over the commitment" % (t["signer_cn"] or "unknown signer", when)
         if pool == "eidas":
             if units is None:
                 report.skip(label, base + "; qualified status not checked (no --trusted-list)")
@@ -215,14 +295,15 @@ def default_ca_file():
 
 
 def check_ots(z, names, digest, report):
-    proofs = sorted(n for n in names if n.startswith("timestamps/") and n.endswith(".ots"))
+    d = proofs_dir(names)
+    proofs = sorted(n for n in names if n.startswith(d) and n.endswith(".ots"))
     if not proofs:
         report.skip("opentimestamps", "none in export")
     for name in proofs:
-        label = name.split("/", 1)[1]
+        label = name.rsplit("/", 1)[1]
         data = z.read(name)
         if not data.startswith(OTS_HEADER) or data[len(OTS_HEADER):len(OTS_HEADER) + 32].hex() != digest:
-            report.fail(label, "proof does not commit to the manifest digest")
+            report.fail(label, "proof does not commit to the commitment")
             continue
         try:
             from opentimestamps.core.timestamp import DetachedTimestampFile
@@ -273,17 +354,13 @@ def main():
 
 def run_checks(z, args, report):
     names = set(z.namelist())
-    digest = check_artifacts(z, names, report)
-    if digest:
-        stated = z.read("timestamps/hashes.csv.sha256").decode().strip().lower() if "timestamps/hashes.csv.sha256" in names else None
-        if stated is None:
-            report.skip("manifest digest", "no timestamps/ in export")
-        elif stated == digest:
-            report.ok("manifest digest", "timestamps/hashes.csv.sha256 == sha256(hashes.csv) = %s" % digest)
-        else:
-            report.fail("manifest digest", "timestamps/hashes.csv.sha256 differs from sha256(hashes.csv)")
-        check_tokens(z, names, digest, args, report)
-        check_ots(z, names, digest, report)
+    objects = check_artifacts(z, names, report)
+    if objects:
+        digest = check_commitment(z, names, objects, report)
+        check_container(z, names, objects, report)
+        if digest:
+            check_tokens(z, names, digest, args, report)
+            check_ots(z, names, digest, report)
 
 
 def finish(report, args):
