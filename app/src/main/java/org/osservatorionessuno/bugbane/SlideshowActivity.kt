@@ -39,7 +39,7 @@ import org.osservatorionessuno.bugbane.components.BetaWarningPage
 import org.osservatorionessuno.bugbane.components.SlideshowPageContent
 import org.osservatorionessuno.bugbane.components.getSlideshowScreenContent
 import org.osservatorionessuno.bugbane.components.RolePage
-import org.osservatorionessuno.bugbane.components.TimestampsPage
+import org.osservatorionessuno.bugbane.components.EvidenceSealPage
 import org.osservatorionessuno.bugbane.components.SlideshowPage
 import org.osservatorionessuno.bugbane.ui.theme.Theme
 import org.osservatorionessuno.bugbane.utils.AppState
@@ -255,7 +255,7 @@ fun SlideshowScreen(
                     AppState.NeedRole -> RolePage(
                         onChoose = { viewModel.appManager.setRole(it) }
                     )
-                    AppState.NeedTimestamps -> TimestampsPage(
+                    AppState.NeedEvidenceSeal -> EvidenceSealPage(
                         onContinue = { viewModel.onChangeStateRequest(state.value, context) }
                     )
                     AppState.NeedDeveloperOptions -> SlideshowPageContent(

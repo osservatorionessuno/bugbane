@@ -1,7 +1,7 @@
 package org.osservatorionessuno.bugbane.timestamp
 
 import org.osservatorionessuno.bugbane.update.UpdateTransport
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -24,7 +24,7 @@ object OtsCompleter {
 
     /** Returns true once [COMPLETED_FILE] exists, fetching it when the calendar has the attestation. */
     fun complete(acquisitionDir: File, transport: UpdateTransport): Boolean {
-        val dir = File(acquisitionDir, TIMESTAMPS_DIR)
+        val dir = File(acquisitionDir, EVIDENCE_DIR)
         val done = File(dir, COMPLETED_FILE)
         if (done.isFile) return true
         val pendingFile = File(dir, AcquisitionTimestamper.OTS_FILE)

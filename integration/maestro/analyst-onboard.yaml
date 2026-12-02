@@ -34,7 +34,7 @@ appId: org.osservatorionessuno.bugbane
 # Analysts then pick their proof kinds; on an emulator every switch starts off, so
 # Continue keeps the run free of timestamp requests.
 - extendedWaitUntil:
-    visible: "${s_slideshow_timestamps_title}"
+    visible: "${s_slideshow_seal_title}"
     timeout: 60000
 - takeScreenshot: screenshots/a01b-timestamps
 - tapOn: "${s_slideshow_button_continue}"

@@ -23,7 +23,7 @@ import org.bouncycastle.util.encoders.Hex
 import org.json.JSONObject
 import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
@@ -89,7 +89,7 @@ object AcquisitionTimestamper {
 
     /** Proof kinds not yet stored for [acquisitionDir]: pools without an unrevoked token, plus [OTS] without the proof. */
     fun missing(acquisitionDir: File): List<String> {
-        val dir = File(acquisitionDir, TIMESTAMPS_DIR)
+        val dir = File(acquisitionDir, EVIDENCE_DIR)
         val names = dir.list().orEmpty()
         return POOLS.filter { pool -> usableToken(names, pool) == null } + listOfNotNull(OTS.takeUnless { File(dir, OTS_FILE).isFile })
     }
@@ -109,7 +109,7 @@ object AcquisitionTimestamper {
     fun request(acquisitionDir: File, transport: UpdateTransport, kinds: List<String>, nonce: BigInteger? = BigInteger(64, SecureRandom())): Int {
         val want = missing(acquisitionDir).filter { it in kinds }
         if (want.isEmpty()) return 0
-        val dir = File(acquisitionDir, TIMESTAMPS_DIR)
+        val dir = File(acquisitionDir, EVIDENCE_DIR)
         val imprint = Hex.decode(File(dir, COMMITMENT_FILE).readText().trim())
         val tsq = TimeStampRequestGenerator().apply { setCertReq(true) }.generate(TSPAlgorithms.SHA256, imprint, nonce)
         val reply = transport.post("$PATH?want=${want.joinToString(",")}", "application/timestamp-query", tsq.encoded)

@@ -22,7 +22,7 @@ import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.HASHES_FILE
 import org.osservatorionessuno.qf.storage.METADATA_FILE
 import org.osservatorionessuno.qf.storage.MIMETYPE_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -55,7 +55,7 @@ class AcquisitionExportTest {
         val root = Evidence.root(objects)
         val ca = FakeCa()
         val tsa = FakeTsa(ca)
-        val sidecar = File(dir, TIMESTAMPS_DIR).apply { mkdirs() }
+        val sidecar = File(dir, EVIDENCE_DIR).apply { mkdirs() }
         File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
         val at = Date(System.currentTimeMillis() - 3_600_000L)
         val token = tsa.stamp(root, at)
@@ -70,7 +70,7 @@ class AcquisitionExportTest {
 
         val proofs = AcquisitionExport.proofs(dir, id)
         assertEquals(
-            listOf("META-INF/timestamps/$COMMITMENT_FILE", "META-INF/timestamps/fake.webpki.L0.crl", "META-INF/timestamps/fake.webpki.L0.ocsp", "META-INF/timestamps/fake.webpki.tsr", "META-INF/timestamps/opentimestamps.ots", "META-INF/evidencerecord001.ers", "META-INF/ASiCEvidenceRecordManifest001.xml"),
+            listOf("META-INF/evidence/$COMMITMENT_FILE", "META-INF/evidence/fake.webpki.L0.crl", "META-INF/evidence/fake.webpki.L0.ocsp", "META-INF/evidence/fake.webpki.tsr", "META-INF/evidence/opentimestamps.ots", "META-INF/evidencerecord001.ers", "META-INF/ASiCEvidenceRecordManifest001.xml"),
             proofs.map { it.name },
         )
         val record = proofs.first { it.name.endsWith(".ers") }.bytes
@@ -87,7 +87,7 @@ class AcquisitionExportTest {
             val names = z.names().toList()
             assertEquals(MIMETYPE_FILE, names.first())
             assertTrue(names.containsAll(proofs.map { it.name }))
-            assertArrayEquals(token, z.open("META-INF/timestamps/fake.webpki.tsr").use { it.readBytes() })
+            assertArrayEquals(token, z.open("META-INF/evidence/fake.webpki.tsr").use { it.readBytes() })
         }
         // For the Python verifier's smoke test.
         File("/tmp/bugbane-export-test.zip.age").writeBytes(exported)
@@ -102,7 +102,7 @@ class AcquisitionExportTest {
         val root = Evidence.root(archive(id))
         val ca = FakeCa()
         val tsa = FakeTsa(ca)
-        val sidecar = File(dir, TIMESTAMPS_DIR).apply { mkdirs() }
+        val sidecar = File(dir, EVIDENCE_DIR).apply { mkdirs() }
         File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
         val at = Date(System.currentTimeMillis() - 3_600_000L)
         File(sidecar, "fake.webpki.tsr").writeBytes(tsa.stamp(root, at))
@@ -112,7 +112,7 @@ class AcquisitionExportTest {
         File("/tmp/bugbane-export-test-revoked.zip.age").writeBytes(exported)
         File("/tmp/bugbane-export-test-revoked-ca.pem").writeText(pem(ca.certificate.encoded))
         SeekableArchive(File(dir, "r.age").apply { writeBytes(exported) }, listOf(ScryptIdentity("pw".toByteArray()))).use { z ->
-            assertTrue(z.names().containsAll(listOf("META-INF/timestamps/fake.webpki.tsr", "META-INF/timestamps/fake.webpki.L0.crl", "META-INF/timestamps/fake.webpki.revoked", "META-INF/evidencerecord001.ers")))
+            assertTrue(z.names().containsAll(listOf("META-INF/evidence/fake.webpki.tsr", "META-INF/evidence/fake.webpki.L0.crl", "META-INF/evidence/fake.webpki.revoked", "META-INF/evidencerecord001.ers")))
         }
     }
 
@@ -120,10 +120,10 @@ class AcquisitionExportTest {
     fun `a token over something other than the root keeps its raw file but gets no record`() {
         val id = X25519Identity.generate()
         archive(id)
-        val sidecar = File(dir, TIMESTAMPS_DIR).apply { mkdirs() }
+        val sidecar = File(dir, EVIDENCE_DIR).apply { mkdirs() }
         File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(sha("old-style digest".toByteArray())))
         File(sidecar, "fake.webpki.tsr").writeBytes(FakeTsa().stamp(sha("old-style digest".toByteArray())))
         val names = AcquisitionExport.proofs(dir, id).map { it.name }
-        assertEquals(listOf("META-INF/timestamps/$COMMITMENT_FILE", "META-INF/timestamps/fake.webpki.tsr"), names)
+        assertEquals(listOf("META-INF/evidence/$COMMITMENT_FILE", "META-INF/evidence/fake.webpki.tsr"), names)
     }
 }

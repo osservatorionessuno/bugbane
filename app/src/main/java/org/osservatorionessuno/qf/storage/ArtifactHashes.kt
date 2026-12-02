@@ -4,11 +4,11 @@ package org.osservatorionessuno.qf.storage
 const val HASHES_FILE: String = "hashes.csv"
 
 /** Plaintext sidecar dir next to the archive: the commitment and the proofs over it. */
-const val TIMESTAMPS_DIR: String = "timestamps"
+const val EVIDENCE_DIR: String = "evidence"
 
 /**
  * Hex RFC 4998 hash-tree root over the archive's data objects (every artifact in [HASHES_FILE],
- * the manifest itself and the index), the value every proof in [TIMESTAMPS_DIR] attests.
+ * the manifest itself and the index), the value every proof in [EVIDENCE_DIR] attests.
  */
 const val COMMITMENT_FILE: String = "ers-root.sha256"
 

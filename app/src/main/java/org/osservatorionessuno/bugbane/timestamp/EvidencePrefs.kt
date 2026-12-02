@@ -10,11 +10,11 @@ import org.osservatorionessuno.bugbane.utils.Keys
  * default, and nothing on an emulator (CI, development); with every kind off nothing is
  * enqueued and no request is ever made.
  */
-object TimestampPrefs {
+object EvidencePrefs {
     private val emulator: Boolean =
         Build.HARDWARE in setOf("ranchu", "goldfish", "cutf", "cutf_cvm") || Build.FINGERPRINT.startsWith("generic") || Build.PRODUCT.startsWith("sdk")
 
-    private fun key(kind: String) = "timestamp_$kind"
+    private fun key(kind: String) = "evidence_$kind"
 
     fun isWanted(context: Context, kind: String): Boolean =
         context.getSharedPreferences(Keys.PREFS_NAME, Context.MODE_PRIVATE).getBoolean(key(kind), kind == "webpki" && !emulator)

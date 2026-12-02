@@ -166,7 +166,7 @@ class ConfigurationViewModel private constructor(
         if (!appProgress.hasSeenWelcomeScreen) return AppState.NeedWelcomeScreen
         // The order of these checks defines the onboarding order.
         if (appProgress.role == null) return AppState.NeedRole
-        if (appProgress.isAnalyst && !appProgress.hasChosenTimestamps) return AppState.NeedTimestamps
+        if (appProgress.isAnalyst && !appProgress.hasChosenEvidenceSeal) return AppState.NeedEvidenceSeal
         // Beta builds gate onboarding on a "use at your own risk" warning, once.
         if (isBetaBuild && !appProgress.hasAckedBetaWarning) return AppState.NeedBetaWarning
         // Warn devices still exposed to the wireless-ADB bypass (CVE-2026-0073),
@@ -270,9 +270,9 @@ class ConfigurationViewModel private constructor(
                 // RolePage records the choice itself.
             }
 
-            AppState.NeedTimestamps -> {
-                // TimestampsPage saved the switches; this only marks the slide as answered.
-                appManager.setChosenTimestamps()
+            AppState.NeedEvidenceSeal -> {
+                // EvidenceSealPage saved the switches; this only marks the slide as answered.
+                appManager.setChosenEvidenceSeal()
             }
 
             AppState.NeedAdbVulnerabilityWarning -> {

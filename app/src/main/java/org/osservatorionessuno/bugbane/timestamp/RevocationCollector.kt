@@ -15,7 +15,7 @@ import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import org.bouncycastle.tsp.TimeStampResponse
 import org.osservatorionessuno.bugbane.update.UpdateTransport
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.time.Instant
 import java.util.Date
@@ -44,7 +44,7 @@ object RevocationCollector {
 
     /** Fetches what is still open and evaluates the signers; see [Outcome]. */
     fun collect(acquisitionDir: File, transport: UpdateTransport): Outcome {
-        val dir = File(acquisitionDir, TIMESTAMPS_DIR)
+        val dir = File(acquisitionDir, EVIDENCE_DIR)
         var settled = true
         val revoked = mutableListOf<String>()
         for (file in dir.listFiles().orEmpty().filter { it.name.endsWith(".tsr") }.sortedBy { it.name }) {

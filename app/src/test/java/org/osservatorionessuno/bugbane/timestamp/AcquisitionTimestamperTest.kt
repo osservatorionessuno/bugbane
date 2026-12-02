@@ -14,7 +14,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.libbhttp.BhttpResponse
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -56,12 +56,12 @@ class AcquisitionTimestamperTest {
     private fun backend(status: Int, vararg kinds: Pair<String, JSONObject>) = Backend(status, JSONObject().apply { kinds.forEach { put(it.first, it.second) } })
 
     private fun acquisition(digest: String = imprint): File {
-        File(tmp, TIMESTAMPS_DIR).mkdirs()
-        File(tmp, "$TIMESTAMPS_DIR/$COMMITMENT_FILE").writeText(digest)
+        File(tmp, EVIDENCE_DIR).mkdirs()
+        File(tmp, "$EVIDENCE_DIR/$COMMITMENT_FILE").writeText(digest)
         return tmp
     }
 
-    private fun stored(name: String) = File(tmp, "$TIMESTAMPS_DIR/$name")
+    private fun stored(name: String) = File(tmp, "$EVIDENCE_DIR/$name")
 
     @Test
     fun `valid replies are verified and stored verbatim`() {

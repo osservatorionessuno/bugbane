@@ -1,7 +1,7 @@
-# Timestamps and chain of custody
+# Evidence seal
 
-This document describes how Bugbane binds an acquisition to a point in time and how a third
-party verifies that binding. It covers the data model, the on-device logic, the gateway, the
+This document describes the evidence seal: how Bugbane binds an acquisition to a point in
+time and how a third party verifies that binding. It covers the data model, the on-device logic, the gateway, the
 export format and the verification procedure.
 
 ## 1. Definitions
@@ -11,9 +11,9 @@ export format and the verification procedure.
 | archive | `acquisition.age`: an age v1 file whose plaintext is a ZIP. Written once, never modified. |
 | data object | A ZIP entry covered by the commitment: every artifact listed in `hashes.csv` (including `command.log`), `hashes.csv` itself and `acquisition.json`. Entries not listed in `hashes.csv` (artifacts truncated by the free-space guard) are not data objects. |
 | digest | SHA-256 of a data object's bytes. For artifacts, the value listed in `hashes.csv`. |
-| commitment | The RFC 4998 root over the data objects taken as one data group: `SHA-256(d₁ ‖ d₂ ‖ … ‖ dₙ)` with the digests sorted as byte strings; for `n = 1` the single digest. Stored as hex in `timestamps/ers-root.sha256`. |
+| commitment | The RFC 4998 root over the data objects taken as one data group: `SHA-256(d₁ ‖ d₂ ‖ … ‖ dₙ)` with the digests sorted as byte strings; for `n = 1` the single digest. Stored as hex in `evidence/ers-root.sha256`. |
 | proof | A statement, issued by a third party, that the commitment existed at or before a time. |
-| sidecar | The plaintext directory `timestamps/` next to the archive, holding the commitment and the proofs. |
+| sidecar | The plaintext directory `evidence/` next to the archive, holding the commitment and the proofs. |
 | kind | One of the three proof types: `webpki`, `eidas`, `ots`. |
 | pool | The set of RFC 3161 authorities the gateway may use for a kind. |
 
@@ -36,7 +36,7 @@ flowchart LR
   subgraph phone
     W[EncryptedAcquisitionWriter<br/>computes the commitment]
     J[TimestampWorker<br/>asks for missing kinds]
-    S[(sidecar<br/>timestamps/)]
+    S[(sidecar<br/>evidence/)]
     E[AcquisitionExport<br/>builds the ASiC-E export]
   end
   R[OHTTP relay<br/>sees ciphertext]
@@ -61,10 +61,10 @@ flowchart LR
 | component | location | responsibility |
 |---|---|---|
 | `EncryptedAcquisitionWriter` | app, `qf/storage` | writes the ZIP inside age; records each data object's digest; computes the commitment after the index is written |
-| `AcquisitionRunner` | app, `qf` | writes `timestamps/ers-root.sha256` after the archive is closed |
+| `AcquisitionRunner` | app, `qf` | writes `evidence/ers-root.sha256` after the archive is closed |
 | `TimestampWorker` | app, `workers` | WorkManager job; requests the selected kinds that are still missing |
 | `AcquisitionTimestamper` | app, `timestamp` | builds the request, validates replies, stores proofs |
-| `RevocationCollector`, `OtsCompleter`, `RevocationWorker` | app, `timestamp`, `workers` | a day after the tokens, then daily: collect CRL and OCSP data per chain level, evaluate the signer, complete the OTS proof |
+| `RevocationCollector`, `OtsCompleter`, `EvidenceWorker` | app, `timestamp`, `workers` | a day after the tokens, then daily: collect CRL and OCSP data per chain level, evaluate the signer, complete the OTS proof |
 | `Evidence` | app, `qf/evidence` | RFC 4998 root, evidence records and ASiC manifests, via BouncyCastle `tsp.ers` |
 | `AcquisitionExport` | app, `share` | export with proofs appended as `META-INF/` entries |
 | gateway | lsd-infra, `vhost.conf.j2` | stateless relay to TSAs, calendars and CA services |
@@ -147,11 +147,11 @@ sequenceDiagram
 |---|---|---|
 | `mimetype` | writer, first entry, stored | `application/vnd.etsi.asic-e+zip` |
 | artifacts, `hashes.csv`, `acquisition.json` | writer | data objects, androidqf layout |
-| `META-INF/timestamps/ers-root.sha256` | sidecar | commitment, hex |
-| `META-INF/timestamps/<tsa>.<pool>.tsr` | sidecar | `TimeStampResp`, DER, verbatim |
-| `META-INF/timestamps/opentimestamps.ots` | sidecar | OTS proof as received, pending |
-| `META-INF/timestamps/opentimestamps.bitcoin.ots` | sidecar | the same proof completed with the calendar's continuation up to a Bitcoin block header attestation |
-| `META-INF/timestamps/<tsa>.<pool>.L<n>.crl`, `.ocsp` | sidecar | revocation data for chain level `n` of that token's signer (0 = signer), DER |
+| `META-INF/evidence/ers-root.sha256` | sidecar | commitment, hex |
+| `META-INF/evidence/<tsa>.<pool>.tsr` | sidecar | `TimeStampResp`, DER, verbatim |
+| `META-INF/evidence/opentimestamps.ots` | sidecar | OTS proof as received, pending |
+| `META-INF/evidence/opentimestamps.bitcoin.ots` | sidecar | the same proof completed with the calendar's continuation up to a Bitcoin block header attestation |
+| `META-INF/evidence/<tsa>.<pool>.L<n>.crl`, `.ocsp` | sidecar | revocation data for chain level `n` of that token's signer (0 = signer), DER |
 | `META-INF/evidencerecord00N.ers` | export | RFC 4998 `EvidenceRecord`: the data group and token N as archive timestamp |
 | `META-INF/ASiCEvidenceRecordManifest00N.xml` | export | ETSI EN 319 162 manifest: data objects, digests, reference to record N |
 
@@ -174,7 +174,7 @@ sequenceDiagram
 | state | none; no digest is stored |
 | log | one line per request: time, status, duration, `want`, outcome per kind; no client address, no digest |
 
-Revocation data is fetched by `RevocationWorker` a day after the tokens are stored, and daily
+Revocation data is fetched by `EvidenceWorker` a day after the tokens are stored, and daily
 for up to 30 days, so that its issue time is after `genTime`. The phone builds OCSP requests
 with BouncyCastle from the token's chain; the gateway relays bytes. A chain level is settled
 once it holds data signed by that level's issuer and dated after the token; a stored file is
@@ -248,4 +248,4 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 - Time-stamping certificates are outside Certificate Transparency; the trusted lists are signed but not append-only logged. Only the Bitcoin proof is publicly logged.
 - A replacement token obtained after a revocation proves existence as of its own time; the original time rests on the other proofs.
 - A kind enabled in Settings after an acquisition is not fetched for that acquisition.
-- Exports made before the ASiC layout carry `timestamps/hashes.csv.sha256` as commitment; the verifier accepts both.
+- Exports made before the ASiC layout carry `evidence/hashes.csv.sha256` as commitment; the verifier accepts both.

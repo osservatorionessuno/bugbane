@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.osservatorionessuno.bugbane.update.UpdateTransport
 import org.osservatorionessuno.libbhttp.BhttpResponse
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -40,7 +40,7 @@ class OtsCompleterTest {
         override fun get(path: String): BhttpResponse { this.path = path; return BhttpResponse(status, emptyList(), body) }
     }
 
-    private fun sidecar() = File(tmp, TIMESTAMPS_DIR).apply { mkdirs(); File(this, AcquisitionTimestamper.OTS_FILE).writeBytes(pending) }
+    private fun sidecar() = File(tmp, EVIDENCE_DIR).apply { mkdirs(); File(this, AcquisitionTimestamper.OTS_FILE).writeBytes(pending) }
 
     @Test
     fun `the pending proof names its calendar and commitment`() {

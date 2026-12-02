@@ -14,23 +14,23 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
-import org.osservatorionessuno.bugbane.timestamp.TimestampPrefs
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
 import org.osservatorionessuno.bugbane.update.OhttpTransport
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
-import org.osservatorionessuno.qf.storage.TIMESTAMPS_DIR
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Fetches the proof kinds the user asked for ([TimestampPrefs]) for one acquisition once the
+ * Fetches the proof kinds the user asked for ([EvidencePrefs]) for one acquisition once the
  * device is online, retrying with backoff until they are stored or [MAX_ATTEMPTS] runs out
  * (about two days). Never enqueued, and never talks to the network, when no kind is wanted.
  */
 class TimestampWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val dir = File(inputData.getString(KEY_DIR) ?: return@withContext Result.failure())
-        if (!File(dir, TIMESTAMPS_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
-        val kinds = TimestampPrefs.wanted(applicationContext)
+        if (!File(dir, EVIDENCE_DIR).resolve(COMMITMENT_FILE).isFile) return@withContext Result.failure()
+        val kinds = EvidencePrefs.wanted(applicationContext)
         if (!AcquisitionTimestamper.complete(dir, kinds)) {
             try {
                 Log.i(TAG, "Stored ${AcquisitionTimestamper.request(dir, OhttpTransport(), kinds)} new timestamp proofs for ${dir.name}")
@@ -41,7 +41,7 @@ class TimestampWorker(appContext: Context, params: WorkerParameters) : Coroutine
         when {
             AcquisitionTimestamper.complete(dir, kinds) -> {
                 // Revocation data is only useful once dated after the tokens: a day later, by its own job.
-                RevocationWorker.enqueue(applicationContext, dir)
+                EvidenceWorker.enqueue(applicationContext, dir)
                 Result.success()
             }
             runAttemptCount + 1 >= MAX_ATTEMPTS -> Result.failure().also { Log.w(TAG, "Giving up timestamping ${dir.name}") }
@@ -55,7 +55,7 @@ class TimestampWorker(appContext: Context, params: WorkerParameters) : Coroutine
         private const val MAX_ATTEMPTS = 12
 
         fun enqueue(context: Context, acquisitionDir: File) {
-            if (TimestampPrefs.wanted(context).isEmpty()) return
+            if (EvidencePrefs.wanted(context).isEmpty()) return
             val request = OneTimeWorkRequestBuilder<TimestampWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
