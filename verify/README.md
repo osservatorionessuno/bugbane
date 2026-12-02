@@ -20,7 +20,7 @@ What is checked and what each line means:
 | `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
 | `<tsa>.webpki.tsr` | an RFC 3161 token granted over that digest, signed by the named authority at the given time, with signature and chain verified by `openssl ts -verify` against `--ca-file` (Mozilla's bundle from `certifi` by default) |
 | `<tsa>.eidas.tsr` | same token checks, and the signer is listed as a granted qualified time-stamp service on the given national trusted list, which makes it a qualified electronic time stamp under eIDAS |
-| `<tsa>.<pool> revocation` | the CRLs and OCSP responses the app collected for each chain level (`L0` is the signer) a day or more after the token, with their dates; listed, not validated |
+| `<tsa>.<pool> revocation` | the CRLs and OCSP responses the app collected per chain level (`L0` is the signer) a day or more after the token. Level 0 is evaluated: the CRL's signature is verified against the issuing CA and searched for the signer's serial, the OCSP response is verified and read. A revocation dated before the token fails it; one dated after is a warning. Higher levels are listed with dates |
 | `opentimestamps.ots` | the OpenTimestamps proof commits to the digest; pending until the calendar anchors it, then the Bitcoin block height is shown |
 
 Trusted lists are the official EU source for qualified status: the list of lists is at
@@ -44,4 +44,5 @@ openssl ts -reply -in $T/<tsa>.eidas.tsr -text           # signer, time, policy
 ```
 
 Exit status is 0 when nothing failed. Checks that could not run, for example a missing
-trusted list, are reported as `skipped` and do not fail the run.
+trusted list, are reported as `skipped`; findings that need a human decision, such as a signer
+revoked after the token time, are `warn`. Neither fails the run.

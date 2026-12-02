@@ -110,6 +110,7 @@ sequenceDiagram
 | nonce equals the request's | RFC 3161 | reply discarded |
 | signature verifies with the embedded signer certificate; ESSCertID matches; certificate valid at `genTime`; EKU `id-kp-timeStamping` | RFC 3161 | reply discarded |
 | signer chains to a root in the device's trust store at `genTime`, revocation disabled | `webpki`, display only | label "not verified by this device" |
+| signer revoked: a CRL issued and signed by the signer's CA listing its serial, or an OCSP response signed by that CA (or its OCSP-signing delegate) with status revoked | level 0 of each token, after collection | `<tsa>.<pool>.revoked` written with the revocation time; the pool counts as missing; a token from another authority is requested; the revoked token is kept |
 | header, version, SHA-256 op and digest equal the commitment | `ots` | reply discarded |
 
 Qualified status of `eidas` signers is not checked on the phone; the device has no copy of the
@@ -175,10 +176,11 @@ sequenceDiagram
 Revocation data is fetched by `RevocationWorker` a day after the tokens are stored, and daily
 for up to 30 days, so that its issue time is after `genTime`. The phone builds OCSP requests
 with BouncyCastle from the token's chain; the gateway relays bytes. A chain level is settled
-once it holds an OCSP response produced after the token or a CRL issued after it; a stored
-file is replaced only by a later-dated one. SSL.com and Izenpe publish no OCSP responder for
-these chains; Certum's answers "unknown" for its current signer. CRLs then apply. The data is
-collected, not validated, on the phone.
+once it holds data signed by that level's issuer and dated after the token; a stored file is
+replaced only by a later-dated one. Data whose signature does not verify is stored but settles
+nothing and revokes nothing. SSL.com and Izenpe publish no OCSP responder for
+these chains; Certum's answers "unknown" for its current signer. CRLs then apply. The signer's own
+status is evaluated on the phone as in section 4.2; higher levels are collected only.
 
 ## 6. Verification
 
@@ -192,6 +194,7 @@ Inputs: the export, its passphrase, a root bundle for `webpki`, the national tru
 | 3 | `mimetype` is first; each manifest's digests match the entries and its record exists | `bugbane-verify` |
 | 4 | each token: granted, imprint = commitment, signature and chain to a root | `openssl ts -verify -digest <root> -sha256 -in <token> -CAfile <bundle>` |
 | 5 | each `eidas` signer: a granted `QTST` service on its national list at `genTime` | `bugbane-verify --trusted-list` |
+| 5a | signer revocation: level-0 CRL verified against the issuing CA and searched for the serial; OCSP response verified and read; revoked before `genTime` fails the token, after it is reported | `bugbane-verify` (openssl for signatures) |
 | 6 | each evidence record validates for each data object | BouncyCastle `ERSEvidenceRecord.validatePresent`, or EU DSS on the container |
 | 7 | OTS proof: commits to the root; pending or anchored at block height | `ots upgrade`, `ots verify` |
 
@@ -231,7 +234,7 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 | gateway routes in section 5 | deployed |
 | export with evidence records and manifests | implemented |
 | offline verifier | implemented; evidence records and revocation data reported, not validated |
-| revocation data per chain level | implemented (collected daily after the tokens; not validated) |
+| revocation data per chain level | implemented: collected daily after the tokens; signer status evaluated, replacement token requested on revocation |
 | OTS completion (Bitcoin attestation) | planned; gateway route exists |
 | ERS timestamp renewal before signer expiry | planned |
 | hash renewal (new digest algorithm) | not supported; needs the artifact bytes |
@@ -242,6 +245,6 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 
 - The proofs state when the commitment existed and what it covers. They do not identify the device or the operator.
 - Time-stamping certificates are outside Certificate Transparency; the trusted lists are signed but not append-only logged. Only the Bitcoin proof is publicly logged.
-- Revocation data is collected, not evaluated, on the phone; the verifier decides.
+- A replacement token obtained after a revocation proves existence as of its own time; the original time rests on the other proofs.
 - A kind enabled in Settings after an acquisition is not fetched for that acquisition.
 - Exports made before the ASiC layout carry `timestamps/hashes.csv.sha256` as commitment; the verifier accepts both.

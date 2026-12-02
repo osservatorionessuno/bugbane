@@ -22,16 +22,17 @@ import java.security.KeyPairGenerator
 import java.security.cert.X509Certificate
 import java.util.Date
 
-/** A self-signed time-stamping authority for tests: issues granted tokens over any imprint. */
-class FakeTsa {
+/** A time-stamping authority for tests, self-signed or issued by a [FakeCa]: grants tokens over any imprint. */
+class FakeTsa(ca: FakeCa? = null, val serial: Long = 7) {
     private val keys = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
-    val certificate: X509Certificate = JcaX509CertificateConverter().getCertificate(
+    val certificate: X509Certificate = ca?.issueTsa(serial, keys) ?: JcaX509CertificateConverter().getCertificate(
         JcaX509v3CertificateBuilder(
             X500Name("CN=Fake TSA"), BigInteger.ONE, Date(System.currentTimeMillis() - 86_400_000L), Date(System.currentTimeMillis() + 86_400_000L),
             X500Name("CN=Fake TSA"), keys.public,
         ).addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(KeyPurposeId.id_kp_timeStamping))
             .build(JcaContentSignerBuilder("SHA256withECDSA").build(keys.private)),
     )
+    private val chain = listOfNotNull(certificate, ca?.certificate)
 
     /** A TimeStampResp (DER) granting a request over [imprint], certificate included. */
     fun stamp(imprint: ByteArray, at: Date = Date()): ByteArray {
@@ -40,7 +41,7 @@ class FakeTsa {
             JcaSignerInfoGeneratorBuilder(digests).build(JcaContentSignerBuilder("SHA256withECDSA").build(keys.private), certificate),
             digests.get(AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)),
             ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
-        ).apply { addCertificates(JcaCertStore(listOf(certificate))) }
+        ).apply { addCertificates(JcaCertStore(chain)) }
         val request = TimeStampRequestGenerator().apply { setCertReq(true) }.generate(TSPAlgorithms.SHA256, imprint)
         return TimeStampResponseGenerator(tokenGen, TSPAlgorithms.ALLOWED).generate(request, BigInteger.valueOf(System.nanoTime()), at).encoded
     }

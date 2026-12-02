@@ -13,7 +13,9 @@ import org.osservatorionessuno.qf.crypto.age.X25519Identity
 import org.osservatorionessuno.qf.crypto.SeekableArchive
 import org.osservatorionessuno.qf.evidence.DigestData
 import org.osservatorionessuno.qf.evidence.Evidence
+import org.osservatorionessuno.qf.evidence.FakeCa
 import org.osservatorionessuno.qf.evidence.FakeTsa
+import java.util.Date
 import org.osservatorionessuno.qf.storage.ARCHIVE_FILE
 import org.osservatorionessuno.qf.storage.ArtifactHashes
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
@@ -51,11 +53,16 @@ class AcquisitionExportTest {
         val id = X25519Identity.generate()
         val objects = archive(id)
         val root = Evidence.root(objects)
-        val tsa = FakeTsa()
+        val ca = FakeCa()
+        val tsa = FakeTsa(ca)
         val sidecar = File(dir, TIMESTAMPS_DIR).apply { mkdirs() }
         File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
-        val token = tsa.stamp(root)
+        val at = Date(System.currentTimeMillis() - 3_600_000L)
+        val token = tsa.stamp(root, at)
         File(sidecar, "fake.webpki.tsr").writeBytes(token)
+        // Revocation data for the signer, dated after the token: a clean CRL and a good OCSP response.
+        File(sidecar, "fake.webpki.L0.crl").writeBytes(ca.crl(Date(at.time + 60_000)))
+        File(sidecar, "fake.webpki.L0.ocsp").writeBytes(ca.ocsp(tsa.serial, Date(at.time + 60_000)))
         // A minimal pending OTS proof: header, version, sha256 op, the root, then one pending attestation naming a calendar.
         val uri = "https://alice.btc.calendar.opentimestamps.org".toByteArray()
         val pending = byteArrayOf(0) + "\u0083\u00df\u00e3\u000d\u002e\u00f9\u000c\u008e".toByteArray(Charsets.ISO_8859_1) + byteArrayOf((uri.size + 1).toByte(), uri.size.toByte()) + uri
@@ -63,12 +70,11 @@ class AcquisitionExportTest {
 
         val proofs = AcquisitionExport.proofs(dir, id)
         assertEquals(
-            listOf("META-INF/timestamps/$COMMITMENT_FILE", "META-INF/timestamps/fake.webpki.tsr", "META-INF/timestamps/opentimestamps.ots", "META-INF/evidencerecord001.ers", "META-INF/ASiCEvidenceRecordManifest001.xml"),
+            listOf("META-INF/timestamps/$COMMITMENT_FILE", "META-INF/timestamps/fake.webpki.L0.crl", "META-INF/timestamps/fake.webpki.L0.ocsp", "META-INF/timestamps/fake.webpki.tsr", "META-INF/timestamps/opentimestamps.ots", "META-INF/evidencerecord001.ers", "META-INF/ASiCEvidenceRecordManifest001.xml"),
             proofs.map { it.name },
         )
         val record = proofs.first { it.name.endsWith(".ers") }.bytes
-        val at = TimeStampResponse(token).timeStampToken.timeStampInfo.genTime
-        objects.forEach { Evidence.validatePresent(record, it, at) }
+        objects.forEach { Evidence.validatePresent(record, it, TimeStampResponse(token).timeStampToken.timeStampInfo.genTime) }
         val manifest = String(proofs.first { it.name.endsWith(".xml") }.bytes)
         objects.forEach { assertTrue(manifest.contains("URI=\"${it.name}\""), it.name) }
 
@@ -85,7 +91,29 @@ class AcquisitionExportTest {
         }
         // For the Python verifier's smoke test.
         File("/tmp/bugbane-export-test.zip.age").writeBytes(exported)
-        File("/tmp/bugbane-export-test-ca.pem").writeText("-----BEGIN CERTIFICATE-----\n" + java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(tsa.certificate.encoded) + "\n-----END CERTIFICATE-----\n")
+        File("/tmp/bugbane-export-test-ca.pem").writeText(pem(ca.certificate.encoded))
+    }
+
+    private fun pem(der: ByteArray) = "-----BEGIN CERTIFICATE-----\n" + java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der) + "\n-----END CERTIFICATE-----\n"
+
+    @Test
+    fun `an export whose signer was revoked before the token still carries everything, for the verifier to judge`() {
+        val id = X25519Identity.generate()
+        val root = Evidence.root(archive(id))
+        val ca = FakeCa()
+        val tsa = FakeTsa(ca)
+        val sidecar = File(dir, TIMESTAMPS_DIR).apply { mkdirs() }
+        File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
+        val at = Date(System.currentTimeMillis() - 3_600_000L)
+        File(sidecar, "fake.webpki.tsr").writeBytes(tsa.stamp(root, at))
+        File(sidecar, "fake.webpki.L0.crl").writeBytes(ca.crl(Date(at.time + 60_000), mapOf(tsa.serial to Date(at.time - 60_000))))
+        File(sidecar, "fake.webpki.revoked").writeText("marker")
+        val exported = ByteArrayOutputStream().also { AcquisitionExport.writeTo(dir, id, "pw", it) }.toByteArray()
+        File("/tmp/bugbane-export-test-revoked.zip.age").writeBytes(exported)
+        File("/tmp/bugbane-export-test-revoked-ca.pem").writeText(pem(ca.certificate.encoded))
+        SeekableArchive(File(dir, "r.age").apply { writeBytes(exported) }, listOf(ScryptIdentity("pw".toByteArray()))).use { z ->
+            assertTrue(z.names().containsAll(listOf("META-INF/timestamps/fake.webpki.tsr", "META-INF/timestamps/fake.webpki.L0.crl", "META-INF/timestamps/fake.webpki.revoked", "META-INF/evidencerecord001.ers")))
+        }
     }
 
     @Test
