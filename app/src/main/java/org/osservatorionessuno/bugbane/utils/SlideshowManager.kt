@@ -26,6 +26,8 @@ object SlideshowManager {
         val hasAckedBetaWarning: Boolean,
         val hasAcquisitionProtection: Boolean,
         val role: Role? = null,
+        // Analysts pick their proof kinds on a slide; users keep the default.
+        val hasChosenTimestamps: Boolean = false,
     ) {
         val isAnalyst: Boolean get() = role == Role.ANALYST
     }
@@ -35,7 +37,7 @@ object SlideshowManager {
     private var sharedPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener =
         SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
             when (key) {
-                Keys.KEY_HAS_SEEN_HOMEPAGE, Keys.KEY_HAS_SEEN_WELCOME_SCREEN, Keys.KEY_ACKED_ADB_WARNING, Keys.KEY_BETA_WARNING_ACKNOWLEDGED, Keys.KEY_ROLE -> {
+                Keys.KEY_HAS_SEEN_HOMEPAGE, Keys.KEY_HAS_SEEN_WELCOME_SCREEN, Keys.KEY_ACKED_ADB_WARNING, Keys.KEY_BETA_WARNING_ACKNOWLEDGED, Keys.KEY_ROLE, Keys.KEY_CHOSEN_TIMESTAMPS -> {
                     checkState()
                 }
             }
@@ -114,6 +116,7 @@ object SlideshowManager {
                         !AcquisitionIdentityVault.isRecoveryPending(appContext))
             },
             role = role,
+            hasChosenTimestamps = sharedPrefs.getBoolean(Keys.KEY_CHOSEN_TIMESTAMPS, false),
         )
         if (_appProgress.value != newState) {
             Log.d("SlideshowManager", "update appprogress (onboardcomplete=${newState.hasCompletedOnboarding}, welcomecomplete=${newState.hasSeenWelcomeScreen}, protection=${newState.hasAcquisitionProtection})")
@@ -134,6 +137,10 @@ object SlideshowManager {
         if (role() != null) return
         sharedPrefs.edit { putString(Keys.KEY_ROLE, role.name) }
         applyLauncherIcon(role == Role.ANALYST)
+    }
+
+    fun setChosenTimestamps() {
+        sharedPrefs.edit { putBoolean(Keys.KEY_CHOSEN_TIMESTAMPS, true) }
     }
 
     fun setAckedAdbWarning() {
@@ -189,4 +196,7 @@ object Keys {
     const val KEY_ACKED_ADB_WARNING = "acked_adb_warning"
 
     const val KEY_ROLE = "role"
+
+    // Analysts only: the timestamp slide was answered
+    const val KEY_CHOSEN_TIMESTAMPS = "chosen_timestamps"
 }

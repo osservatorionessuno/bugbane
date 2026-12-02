@@ -408,6 +408,8 @@
     <string name="slideshow_role_title">Who is using Bugbane?</string>
     <string name="slideshow_role_description">Bugbane checks this phone for signs of spyware.\n\nAnalysts scanning other people\'s devices from this phone should choose analyst mode below. The choice is permanent: to change it, clear the app\'s data.</string>
     <string name="slideshow_role_user_button">Check this device</string>
+    <string name="slideshow_timestamps_title">Proofs of time</string>
+    <string name="slideshow_timestamps_description">After each acquisition, Bugbane can fetch proofs that it existed at that time, through the same private relay as indicator updates, and include them in exports. Choose which to collect. You can change this later in Settings.</string>
     <string name="slideshow_role_analyst_button">I\'m an analyst: scan other devices instead</string>
     <string name="slideshow_protection_analyst_description">An analyst install holds other people\'s data, so a screen lock and an acquisition password are both required. Set a screen lock first if this phone has none.</string>
     <string name="set_password_analyst_description">Choose the acquisition password. With your screen lock, it is needed to open or export acquisitions. It can\'t be recovered, so store it safely.</string>
