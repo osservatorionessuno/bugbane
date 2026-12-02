@@ -1,6 +1,19 @@
 package org.osservatorionessuno.bugbane.timestamp
 
+import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.tsp.TSPAlgorithms
+import java.io.ByteArrayInputStream
+import java.security.KeyStore
+import java.security.cert.CertPathBuilder
+import java.security.cert.CertStore
+import java.security.cert.CertificateFactory
+import java.security.cert.CollectionCertStoreParameters
+import java.security.cert.PKIXBuilderParameters
+import java.security.cert.TrustAnchor
+import java.security.cert.X509CertSelector
+import java.security.cert.X509Certificate
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
 import org.bouncycastle.tsp.TimeStampResponse
@@ -46,6 +59,27 @@ object AcquisitionTimestamper {
 
     // Detached proof header: magic, version 1, sha256 op, then the 32-byte digest.
     private val OTS_HEADER = "\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1)
+
+    /**
+     * Whether [tokenDer]'s signer chains to a root the platform trusts (Android's system store, the
+     * JVM's cacerts in tests), at the token's own time and without revocation checks. A label for
+     * the user and a sanity check on what the backend returned; the verifier off-device decides.
+     */
+    fun chainsToPlatformRoot(tokenDer: ByteArray): Boolean = runCatching {
+        val token = TimeStampResponse(tokenDer).timeStampToken ?: return false
+        val cf = CertificateFactory.getInstance("X.509")
+        val certs = token.certificates.getMatches(null).map { cf.generateCertificate(ByteArrayInputStream((it as X509CertificateHolder).encoded)) as X509Certificate }
+        val signer = certs.firstOrNull { token.sid.match(X509CertificateHolder(it.encoded)) } ?: return false
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
+        val anchors = tmf.trustManagers.filterIsInstance<X509TrustManager>().flatMap { it.acceptedIssuers.toList() }.map { TrustAnchor(it, null) }.toSet()
+        val params = PKIXBuilderParameters(anchors, X509CertSelector().apply { certificate = signer }).apply {
+            isRevocationEnabled = false
+            date = token.timeStampInfo.genTime
+            addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(certs)))
+        }
+        CertPathBuilder.getInstance("PKIX").build(params)
+        true
+    }.getOrDefault(false)
 
     /** Proof kinds not yet stored for [acquisitionDir]: pools without a token, plus [OTS] without the proof. */
     fun missing(acquisitionDir: File): List<String> {

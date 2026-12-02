@@ -104,6 +104,21 @@ class AppendedExportTest {
     }
 
     @Test
+    fun `a local header beyond 4 GiB gets a ZIP64 extra in its central record`() {
+        val e = AppendedEntry("timestamps/x.tsr", byteArrayOf(1, 2, 3), 1_700_000_000_000L)
+        val far = 5L * 1024 * 1024 * 1024
+        val rec = ZipTail.centrals(listOf(e), longArrayOf(far))
+        fun le32(p: Int) = (0 until 4).sumOf { (rec[p + it].toLong() and 0xFF) shl (8 * it) }
+        assertEquals(0xFFFFFFFFL, le32(42), "offset field is the ZIP64 marker")
+        assertEquals(12, rec[30].toInt(), "extra field length")
+        val extra = 46 + e.name.length
+        assertEquals(1, rec[extra].toInt() or (rec[extra + 1].toInt() shl 8), "ZIP64 extra tag")
+        assertEquals(far, (0 until 8).sumOf { (rec[extra + 4 + it].toLong() and 0xFF) shl (8 * it) })
+        val near = ZipTail.centrals(listOf(e), longArrayOf(1234))
+        assertEquals(46 + e.name.length, near.size, "no extra below 4 GiB")
+    }
+
+    @Test
     fun `a ZIP64 archive keeps ZIP64 end records`() {
         val id = X25519Identity.generate()
         // java.util.zip switches to ZIP64 end records above 65535 entries.

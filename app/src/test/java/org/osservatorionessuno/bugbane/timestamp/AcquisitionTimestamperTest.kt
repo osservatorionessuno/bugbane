@@ -113,6 +113,13 @@ class AcquisitionTimestamperTest {
     }
 
     @Test
+    fun `fixture tokens chain to a platform root, a self-signed stand-in does not`() {
+        assertTrue(AcquisitionTimestamper.chainsToPlatformRoot(fixture("digicert")))
+        assertTrue(AcquisitionTimestamper.chainsToPlatformRoot(fixture("sectigo")))
+        assertFalse(AcquisitionTimestamper.chainsToPlatformRoot(ots()))
+    }
+
+    @Test
     fun `reply over a different imprint is rejected`() {
         val dir = acquisition(imprint.replace('6', '7'))
         assertThrows(TSPValidationException::class.java) { AcquisitionTimestamper.request(dir, backend(200, "webpki" to tsa("digicert")), ALL, nonce = null) }
