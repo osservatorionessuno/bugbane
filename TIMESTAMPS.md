@@ -25,9 +25,9 @@ export format and the verification procedure.
 | `eidas` | RFC 3161 time-stamp token from a qualified trust service provider | Belgian federal TSA, Izenpe | the national trusted lists under ETSI TS 119 612 | a qualified electronic time stamp under eIDAS art. 42 |
 | `ots` | OpenTimestamps detached proof | calendars `alice`, `bob` | the Bitcoin block chain | the commitment existed before a given block |
 
-All kinds bind to the same 32-byte commitment. Members of a pool are interchangeable. The
-user selects kinds in Settings; `webpki` is selected by default, except on emulators where
-no kind is selected.
+All kinds bind to the same 32-byte commitment. Members of a pool are interchangeable. Users
+get `webpki` by default; analysts choose on an onboarding slide that proposes every kind.
+Settings can change the choice later. On emulators no kind is selected by default or proposed.
 
 ## 3. Components
 
