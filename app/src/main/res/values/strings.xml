@@ -297,6 +297,9 @@
     <string name="acquisition_timestamps_pending">pending</string>
     <string name="acquisition_timestamps_ots_pending">received, waiting for Bitcoin</string>
     <string name="acquisition_timestamps_off">off</string>
+    <string name="acquisition_timestamps_chain_ok">verified against this device\'s root store</string>
+    <string name="acquisition_timestamps_chain_unverified">not verified by this device</string>
+    <string name="acquisition_timestamps_chain_offdevice">qualified status checked by the verifier</string>
     <string name="settings_auth_mode_title">Unlock confirmation</string>
     <string name="settings_auth_mode_window">Recent unlock</string>
     <string name="settings_auth_mode_window_desc">No prompt while the device was unlocked within the last %1$d minutes.</string>

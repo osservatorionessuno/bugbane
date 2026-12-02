@@ -1050,8 +1050,16 @@ private fun timestampRows(context: android.content.Context, acquisitionDir: File
         } else {
             val token = files.firstOrNull { it.endsWith(".$kind.tsr") }
             if (token == null) pendingOrOff(kind) else {
-                val at = runCatching { TimeStampResponse(File(dir, token).readBytes()).timeStampToken?.timeStampInfo?.genTime }.getOrNull()
-                context.getString(R.string.acquisition_timestamps_token, token.substringBefore('.'), at?.let { fmt.format(it.toInstant()) } ?: "?")
+                val bytes = File(dir, token).readBytes()
+                val at = runCatching { TimeStampResponse(bytes).timeStampToken?.timeStampInfo?.genTime }.getOrNull()
+                val issued = context.getString(R.string.acquisition_timestamps_token, token.substringBefore('.'), at?.let { fmt.format(it.toInstant()) } ?: "?")
+                // Qualified signers are not in the platform store; their status is checked off-device against the EU lists.
+                val chain = when {
+                    kind != "webpki" -> R.string.acquisition_timestamps_chain_offdevice
+                    AcquisitionTimestamper.chainsToPlatformRoot(bytes) -> R.string.acquisition_timestamps_chain_ok
+                    else -> R.string.acquisition_timestamps_chain_unverified
+                }
+                "$issued, ${context.getString(chain)}"
             }
         }
         label to state

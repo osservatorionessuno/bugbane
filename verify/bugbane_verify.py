@@ -84,7 +84,7 @@ def check_artifacts(z, names, report):
 
 
 def load_trusted_lists(paths):
-    """sha256(cert DER) -> (territory, service name, granted since) for granted QTST services."""
+    """sha256(cert DER) -> list of (status, since datetime, territory, service name), newest first."""
     import base64
     import xml.etree.ElementTree as ET
     units = {}
@@ -96,13 +96,26 @@ def load_trusted_lists(paths):
                 for info in [svc.find(TSL_NS + "ServiceInformation")] + list(svc.iter(TSL_NS + "ServiceHistoryInstance")):
                     if info is None or not info.findtext(TSL_NS + "ServiceTypeIdentifier", "").endswith("/TSA/QTST"):
                         continue
-                    if not info.findtext(TSL_NS + "ServiceStatus", "").endswith("/granted"):
-                        continue
-                    name = (info.findtext("%sServiceName/%sName" % (TSL_NS, TSL_NS)) or "?").strip()
+                    status = info.findtext(TSL_NS + "ServiceStatus", "").rsplit("/", 1)[-1]
                     since = info.findtext(TSL_NS + "StatusStartingTime", "")
+                    name = (info.findtext("%sServiceName/%sName" % (TSL_NS, TSL_NS)) or "?").strip()
+                    try:
+                        when = datetime.fromisoformat(since.replace("Z", "+00:00"))
+                    except ValueError:
+                        continue
                     for c in info.iter(TSL_NS + "X509Certificate"):
-                        units[hashlib.sha256(base64.b64decode(c.text)).hexdigest()] = (territory, name, since)
+                        units.setdefault(hashlib.sha256(base64.b64decode(c.text)).hexdigest(), []).append((status, when, territory, name))
+    for entries in units.values():
+        entries.sort(key=lambda e: e[1], reverse=True)
     return units
+
+
+def qualified_at(units, fingerprint, when):
+    """The (territory, service, since) entry in effect at `when` if its status was granted, else None."""
+    for status, since, territory, name in units.get(fingerprint, []):
+        if since <= when:
+            return (territory, name, since) if status == "granted" else None
+    return None
 
 
 def parse_token(der):
@@ -113,12 +126,14 @@ def parse_token(der):
     signed = token["content"]
     info = signed["encap_content_info"]["content"].parsed
     imprint = info["message_imprint"]
-    sid = signed["signer_infos"][0]["sid"].chosen
+    sid = signed["signer_infos"][0]["sid"]
     signer = None
-    for c in signed["certificates"]:
-        cert = c.chosen
-        if cert.serial_number == sid["serial_number"].native and cert.issuer == sid["issuer"]:
-            signer = cert
+    certs = signed["certificates"] if signed["certificates"].native else []
+    if sid.name == "issuer_and_serial_number":
+        for c in certs:
+            cert = c.chosen
+            if cert.serial_number == sid.chosen["serial_number"].native and cert.issuer == sid.chosen["issuer"]:
+                signer = cert
     return {
         "status": status,
         "algorithm": imprint["hash_algorithm"]["algorithm"].native,
@@ -170,11 +185,13 @@ def check_tokens(z, names, digest, args, report):
         if pool == "eidas":
             if units is None:
                 report.skip(label, base + "; qualified status not checked (no --trusted-list)")
-            elif t["signer_sha256"] in units:
-                territory, svc, since = units[t["signer_sha256"]]
-                report.ok(label, base + "; qualified: %s lists '%s' as granted since %s" % (territory, svc, since[:10]))
             else:
-                report.fail(label, base + "; signer not a granted qualified time-stamp service on the given lists")
+                q = qualified_at(units, t["signer_sha256"], t["time"])
+                if q:
+                    territory, svc, since = q
+                    report.ok(label, base + "; qualified: %s listed '%s' as granted at that time (since %s)" % (territory, svc, since.date()))
+                else:
+                    report.fail(label, base + "; signer was not a granted qualified time-stamp service at that time on the given lists")
         else:
             ca = args.ca_file or default_ca_file()
             if not ca:
@@ -223,6 +240,25 @@ def check_ots(z, names, digest, report):
             report.ok(label, "commits to the digest; install opentimestamps-client to read attestations")
 
 
+class Options:
+    def __init__(self, ca_file=None, trusted_list=()):
+        self.ca_file = ca_file
+        self.trusted_list = list(trusted_list)
+
+
+def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
+    """Library entry point: returns a Report; `report.failed` says whether anything failed."""
+    args = Options(ca_file, trusted_lists)
+    report = Report()
+    try:
+        z = zipfile.ZipFile(io.BytesIO(decrypt(path, passphrase)))
+    except Exception as e:
+        report.fail("decrypt", str(e))
+        return report
+    run_checks(z, args, report)
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("export", help="acquisition-*.zip.age (or an already decrypted .zip)")
@@ -231,13 +267,11 @@ def main():
     ap.add_argument("--trusted-list", action="append", default=[], help="national trusted list XML, repeatable; needed for eidas tokens")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     args = ap.parse_args()
+    report = verify_export(args.export, args.passphrase or "", args.ca_file, args.trusted_list)
+    return finish(report, args)
 
-    report = Report()
-    try:
-        z = zipfile.ZipFile(io.BytesIO(decrypt(args.export, args.passphrase or "")))
-    except Exception as e:
-        report.fail("decrypt", str(e))
-        return finish(report, args)
+
+def run_checks(z, args, report):
     names = set(z.namelist())
     digest = check_artifacts(z, names, report)
     if digest:
@@ -250,7 +284,6 @@ def main():
             report.fail("manifest digest", "timestamps/hashes.csv.sha256 differs from sha256(hashes.csv)")
         check_tokens(z, names, digest, args, report)
         check_ots(z, names, digest, report)
-    return finish(report, args)
 
 
 def finish(report, args):
