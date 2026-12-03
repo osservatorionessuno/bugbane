@@ -6,8 +6,8 @@ manifest digest it attests.
 
 ```sh
 pip install -r requirements.txt            # pyrage, asn1crypto (+ optional certifi, opentimestamps-client)
-python3 bugbane_verify.py acquisition-XXXX.zip.age --passphrase "the words from the share message" \
-    --trusted-list TSL-BE.xml --trusted-list TSL-ES.xml
+python3 bugbane_verify.py acquisition-XXXX.zip.age --trusted-list TSL-BE.xml --trusted-list TSL-ES.xml
+# asks for the passphrase without echo; --passphrase "..." passes it on the command line instead, for scripts
 ```
 
 What is checked and what each line means:
