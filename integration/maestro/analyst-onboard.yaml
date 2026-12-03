@@ -36,7 +36,7 @@ appId: org.osservatorionessuno.bugbane
 - extendedWaitUntil:
     visible: "${s_slideshow_seal_title}"
     timeout: 60000
-- takeScreenshot: screenshots/a01b-timestamps
+- takeScreenshot: screenshots/a01b-evidence-seal
 - tapOn: "${s_slideshow_button_continue}"
 - extendedWaitUntil:
     visible: "${s_slideshow_protection_title}"
