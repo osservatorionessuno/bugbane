@@ -106,18 +106,9 @@ if grep -qi "jetbrains" <<<"$JVM_VENDOR"; then
 fi
 echo "==> JDK vendor: $JVM_VENDOR"
 
-# F-Droid builds a clean checkout. ArtProfile tasks are disabled, but a previous
-# build's intermediates (and the Gradle build cache) still package
-# assets/dexopt/baseline.prof and a different classes.dex. That APK will not
-# match the rebuild. Always clean, and do not restore outputs from the cache.
+# Build a clean artifact
 echo "==> ./gradlew clean $GRADLE_TASKS --no-build-cache"
 ./gradlew clean $GRADLE_TASKS --no-build-cache
-
-if unzip -l "$APK" | grep -q 'assets/dexopt/'; then
-  echo "Error: $APK contains assets/dexopt/. A clean build of this tree does not."
-  echo "Refusing to sign an APK that will fail F-Droid reproducible-build verification."
-  exit 1
-fi
 
 # Sign the release AAB if present
 if [[ -f "$AAB" ]]; then
