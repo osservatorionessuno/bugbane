@@ -416,8 +416,9 @@ def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
     report = Report()
     try:
         z = zipfile.ZipFile(io.BytesIO(decrypt(path, passphrase)))
-    except Exception as e:
-        report.fail("decrypt", str(e))
+    except Exception:
+        # No exception text here: it comes from a call that saw the passphrase.
+        report.fail("decrypt", "cannot decrypt or open the export: wrong passphrase, or not an age file holding a ZIP")
         return report
     run_checks(z, ca_file, list(trusted_lists), report)
     return report
