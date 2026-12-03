@@ -11,6 +11,7 @@ import org.osservatorionessuno.qf.crypto.AgeZipArchiveWriter
 import org.osservatorionessuno.qf.crypto.age.ScryptIdentity
 import org.osservatorionessuno.qf.crypto.age.X25519Identity
 import org.osservatorionessuno.qf.crypto.SeekableArchive
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import org.osservatorionessuno.qf.evidence.DigestData
 import org.osservatorionessuno.qf.evidence.Evidence
 import org.osservatorionessuno.qf.evidence.FakeCa
@@ -126,4 +127,25 @@ class AcquisitionExportTest {
         val names = AcquisitionExport.proofs(dir, id).map { it.name }
         assertEquals(listOf("META-INF/evidence/$COMMITMENT_FILE", "META-INF/evidence/fake.webpki.tsr"), names)
     }
+    @Test
+    fun `the attestation files join the data group, so the record and manifest cover them`() {
+        val id = X25519Identity.generate()
+        val sidecar = File(dir, EVIDENCE_DIR).apply { mkdirs() }
+        File(sidecar, KeyAttestation.STATEMENT_FILE).writeText("""{"archive_root": "00"}""")
+        File(sidecar, KeyAttestation.SIGNATURE_FILE).writeBytes(byteArrayOf(0x30, 0))
+        File(sidecar, KeyAttestation.CHAIN_FILE).writeText("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n")
+        val objects = archive(id) + KeyAttestation.dataObjects(sidecar)
+        val root = Evidence.root(objects)
+        File(sidecar, COMMITMENT_FILE).writeText(Hex.toHexString(root))
+        val tsa = FakeTsa(FakeCa())
+        val token = tsa.stamp(root, Date())
+        File(sidecar, "fake.webpki.tsr").writeBytes(token)
+
+        val proofs = AcquisitionExport.proofs(dir, id)
+        val record = proofs.first { it.name.endsWith(".ers") }.bytes
+        objects.forEach { Evidence.validatePresent(record, it, TimeStampResponse(token).timeStampToken.timeStampInfo.genTime) }
+        val manifest = String(proofs.first { it.name.endsWith(".xml") }.bytes)
+        assertTrue(manifest.contains("URI=\"META-INF/evidence/attestation.p7s\""))
+    }
+
 }

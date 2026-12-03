@@ -60,8 +60,8 @@ object AcquisitionTimestamper {
     /** RFC 3161 pools the backend draws from. `webpki` verifies with a browser root store, `eidas` with the EU trusted lists. */
     val POOLS = listOf("webpki", "eidas")
 
-    /** Every proof kind, in display order: the pools plus the OpenTimestamps proof. */
-    val KINDS = POOLS + OTS
+    /** Every seal kind, in display order: the pools, the OpenTimestamps proof, the device attestation. */
+    val KINDS = POOLS + OTS + KeyAttestation.KIND
 
     // Detached proof header: magic, version 1, sha256 op, then the 32-byte digest.
     private val OTS_HEADER = "\u0000OpenTimestamps\u0000\u0000Proof\u0000\u00bf\u0089\u00e2\u00e8\u0084\u00e8\u0092\u0094\u0001\u0008".toByteArray(Charsets.ISO_8859_1)

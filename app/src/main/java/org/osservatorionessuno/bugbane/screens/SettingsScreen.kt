@@ -1,9 +1,12 @@
 package org.osservatorionessuno.bugbane.screens
 
 import androidx.compose.material3.Switch
+import org.osservatorionessuno.bugbane.components.AttestationState
 import org.osservatorionessuno.bugbane.components.EVIDENCE_KINDS
+import org.osservatorionessuno.bugbane.components.EvidenceSealFooter
 import org.osservatorionessuno.bugbane.components.EvidenceKindRow
 import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -541,7 +544,11 @@ private fun EvidenceSealCard() {
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
             Spacer(modifier = Modifier.height(8.dp))
-            EVIDENCE_KINDS.forEach { kind -> SettingsEvidenceRow(kind) }
+            EVIDENCE_KINDS.forEach { kind ->
+                SettingsEvidenceRow(kind)
+                if (kind == KeyAttestation.KIND) AttestationState(analyst = SlideshowManager.role() == Role.ANALYST)
+            }
+            EvidenceSealFooter()
         }
     }
 }

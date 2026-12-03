@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.osservatorionessuno.bugbane.R
 import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 
 /**
  * Analyst onboarding: which proof kinds to collect per acquisition. Every kind is proposed on
@@ -36,7 +37,11 @@ fun EvidenceSealPage(onContinue: () -> Unit) {
         },
         middle = {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                EVIDENCE_KINDS.forEach { kind -> EvidenceKindRow(kind, chosen[kind] == true) { chosen[kind] = it } }
+                EVIDENCE_KINDS.forEach { kind ->
+                    EvidenceKindRow(kind, chosen[kind] == true) { chosen[kind] = it }
+                    if (kind == KeyAttestation.KIND) AttestationState(analyst = true)
+                }
+                EvidenceSealFooter()
             }
         },
     )

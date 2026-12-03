@@ -10,7 +10,13 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import org.bouncycastle.util.encoders.Hex
 import org.osservatorionessuno.bugbane.BuildConfig
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
+import org.osservatorionessuno.bugbane.utils.Role
+import org.osservatorionessuno.bugbane.utils.SlideshowManager
+import org.osservatorionessuno.qf.evidence.Evidence
 import org.osservatorionessuno.cadb.AdbConnectionManager
 import org.osservatorionessuno.qf.modules.Env
 import org.osservatorionessuno.qf.modules.Dumpsys
@@ -436,10 +442,17 @@ class AcquisitionRunner(
                 runCatching { writer.close() }
                     .onFailure { Log.e(TAG, "Failed to close acquisition archive", it) }
             }
-            // The commitment the timestamp proofs will attest (requested later, once online).
-            writer.commitment?.let { root ->
-                runCatching { File(acquisitionDir, EVIDENCE_DIR).apply { mkdirs() }.resolve(COMMITMENT_FILE).writeText(root) }
-                    .onFailure { Log.e(TAG, "Failed to write $COMMITMENT_FILE", it) }
+            // The commitment the timestamp proofs will attest (requested later, once online): the root
+            // over the archive's data objects plus, when the device attests, the statement its key
+            // signed over the archive root, so the timestamps cover the attestation as well.
+            writer.commitment?.let { archiveRoot ->
+                runCatching {
+                    val attested = if (EvidencePrefs.isWanted(context, KeyAttestation.KIND)) {
+                        runCatching { KeyAttestation.attest(acquisitionDir, archiveRoot, identity = SlideshowManager.role() == Role.ANALYST) }.getOrElse { Log.w(TAG, "Attestation failed", it); emptyList() }
+                    } else emptyList()
+                    val root = if (attested.isEmpty()) archiveRoot else Hex.toHexString(Evidence.root(writer.dataObjects + attested))
+                    File(acquisitionDir, EVIDENCE_DIR).apply { mkdirs() }.resolve(COMMITMENT_FILE).writeText(root)
+                }.onFailure { Log.e(TAG, "Failed to write $COMMITMENT_FILE", it) }
             }
 
             // Cache only once the writer is closed: a screen-off during the (long)

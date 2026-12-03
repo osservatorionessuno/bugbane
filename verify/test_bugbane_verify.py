@@ -134,3 +134,37 @@ def test_trusted_list_signature_is_verified_and_a_tampered_list_is_rejected(tmp_
     r2 = v.Report()
     v.check_tokens(z, set(z.namelist()), IMPRINT, None, [good], r2)
     assert r2.items[0]["status"] == "ok"
+
+
+def test_attestation_chain_is_parsed_from_the_cert_nearest_the_root_and_verified(tmp_path, monkeypatch):
+    archive_root = bytes(range(32)).hex()
+    files = {n: fixture(f) for n, f in [("attestation.pem", "attestation-test.pem"), ("attestation.json", "attestation-test.json"), ("attestation.p7s", "attestation-test.p7s"),
+                                        ("identity.pem", "identity-test.pem"), ("identity.p7s", "identity-test.p7s")]}
+    def export(**override):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, b in {**files, **override}.items():
+                if b is not None:
+                    z.writestr("META-INF/evidence/" + n, b)
+        return zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+    roots = os.path.join(HERE, "fixtures", "attestation-test-root.pem")
+    # The synthetic chain's signer digest is 07*32; pin it as a release key for this test.
+    monkeypatch.setitem(v.BUGBANE_SIGNERS, "07" * 32, "test key")
+    z = export()
+    r = v.Report()
+    v.check_attestation(z, set(z.namelist()), archive_root, roots, r)
+    assert [i["status"] for i in r.items] == ["ok", "ok"], r.items
+    d = r.items[0]["detail"]
+    assert "StrongBox" in d and "boot verified" in d and "locked" in d and "2026-11" in d and "Pixel 4a" in d and "genuine Bugbane v10 (test key)" in d
+    assert "same key on every acquisition" in r.items[1]["detail"]
+    # The forged leaf extension (software level) is ignored; a statement for another root fails; a tampered statement fails
+    # the challenge; a signer not pinned is not a release; Google's roots reject the fake root; a missing identity chain fails.
+    r2 = v.Report(); v.check_attestation(z, set(z.namelist()), "00" * 32, roots, r2); assert r2.failed
+    z3 = export(**{"attestation.json": files["attestation.json"].replace(b'"test"', b'"other"')})
+    r3 = v.Report(); v.check_attestation(z3, set(z3.namelist()), archive_root, roots, r3); assert r3.failed and "not minted" in r3.items[0]["detail"]
+    monkeypatch.delitem(v.BUGBANE_SIGNERS, "07" * 32)
+    r4 = v.Report(); v.check_attestation(z, set(z.namelist()), archive_root, roots, r4); assert r4.items[0]["status"] == "FAIL" and "UNKNOWN signer" in r4.items[0]["detail"]
+    monkeypatch.setitem(v.BUGBANE_SIGNERS, "07" * 32, "test key")
+    r5 = v.Report(); v.check_attestation(z, set(z.namelist()), archive_root, os.path.join(HERE, "fixtures", "attestation-roots.pem"), r5); assert r5.failed
+    z6 = export(**{"identity.pem": None})
+    r6 = v.Report(); v.check_attestation(z6, set(z6.namelist()), archive_root, roots, r6); assert r6.items[1]["status"] == "FAIL"

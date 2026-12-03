@@ -12,6 +12,7 @@ import org.osservatorionessuno.qf.storage.ArtifactHashes
 import org.osservatorionessuno.qf.storage.HASHES_FILE
 import org.osservatorionessuno.qf.storage.METADATA_FILE
 import java.security.MessageDigest
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import org.osservatorionessuno.qf.crypto.age.AgeIdentity
 import org.osservatorionessuno.qf.crypto.age.ScryptRecipient
@@ -57,7 +58,7 @@ object AcquisitionExport {
         val sidecar = File(acquisitionDir, EVIDENCE_DIR).listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
         if (sidecar.isEmpty()) return emptyList()
         val entries = sidecar.map { AppendedEntry("META-INF/$EVIDENCE_DIR/${it.name}", it.readBytes(), it.lastModified()) }.toMutableList()
-        val objects = runCatching { dataObjects(File(acquisitionDir, ARCHIVE_FILE), identity) }
+        val objects = runCatching { dataObjects(acquisitionDir, identity) }
             .getOrElse { Log.w(TAG, "Archive unreadable, exporting raw proofs only", it); return entries }
         var n = 0
         for (token in sidecar.filter { it.name.endsWith(".tsr") }) {
@@ -71,13 +72,13 @@ object AcquisitionExport {
         return entries
     }
 
-    /** The commitment's data objects: every manifest entry by its listed digest, plus the manifest and the index hashed now. */
-    private fun dataObjects(archive: File, identity: AgeIdentity): List<DigestData> = SeekableArchive(archive, listOf(identity)).use { z ->
+    /** The commitment's data objects: every manifest entry by its listed digest, the manifest and the index hashed now, and the attestation files when present. */
+    private fun dataObjects(acquisitionDir: File, identity: AgeIdentity): List<DigestData> = SeekableArchive(File(acquisitionDir, ARCHIVE_FILE), listOf(identity)).use { z ->
         val manifest = z.open(HASHES_FILE).use { it.readBytes() }
         val objects = ArtifactHashes.parse(String(manifest, Charsets.UTF_8)).map { (path, hex) -> DigestData(path, Hex.decode(hex)) }.toMutableList()
         objects += DigestData(HASHES_FILE, MessageDigest.getInstance("SHA-256").digest(manifest))
         objects += DigestData(METADATA_FILE, z.open(METADATA_FILE).use { MessageDigest.getInstance("SHA-256").digest(it.readBytes()) })
-        objects
+        objects + KeyAttestation.dataObjects(File(acquisitionDir, EVIDENCE_DIR))
     }
 
     /** Stream the archive in [acquisitionDir] re-wrapped to [passphrase], with [proofs] appended, into [out]. */

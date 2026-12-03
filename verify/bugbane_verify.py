@@ -16,8 +16,10 @@ was granted over the commitment and, with openssl available, its signature verif
 webpki tokens chaining to --ca-file (defaults to certifi's Mozilla bundle), for eIDAS tokens
 with the signer as anchor, that signer being a granted qualified time-stamp service at the
 token's time on a given --trusted-list; the OpenTimestamps
-proof commits to the commitment and is pending or anchored in a Bitcoin block. The evidence
-records themselves (RFC 4998) are checked for presence; validate them with BouncyCastle or EU DSS.
+proof commits to the commitment and is pending or anchored in a Bitcoin block; the device
+attestation chain carries the commitment as its challenge, verifies to Google's attestation
+roots, and states the security level, boot state, patch level, model and the app build. The
+evidence records themselves (RFC 4998) are checked for presence; validate them with BouncyCastle or EU DSS.
 
 Exit status 0 when nothing failed (skipped checks are reported, not counted as failures).
 Needs: pyrage, asn1crypto. Optional: openssl on PATH, certifi, opentimestamps-client.
@@ -35,6 +37,8 @@ import sys
 import tempfile
 import zipfile
 from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 OTS_HEADER = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94\x01\x08"
 TSL_NS = "{http://uri.etsi.org/02231/v2#}"
@@ -122,12 +126,16 @@ def proofs_dir(names):
 
 
 def check_commitment(z, names, objects, report):
-    """The value every proof attests: the ERS root in ers-root.sha256, recomputed from the archive."""
+    """The value every proof attests: the ERS root in ers-root.sha256, recomputed from the archive's
+    data objects plus the attestation files, which join the group so the timestamps cover them."""
     d = proofs_dir(names)
     if d + "ers-root.sha256" not in names:
         report.skip("commitment", "no proofs in export")
         return None
     stated = z.read(d + "ers-root.sha256").decode().strip().lower()
+    for n in ("attestation.json", "attestation.p7s", "attestation.pem"):
+        if d + n in names:
+            objects[d + n] = sha256_entry(z, d + n)
     root = ers_root(objects.values())
     if stated == root:
         report.ok("commitment", "RFC 4998 root over %d data objects = %s" % (len(objects), root))
@@ -452,6 +460,186 @@ def revocation_lines(z, names, token_name, token, report):
         report.ok(label, "; ".join(found))
 
 
+ATTESTATION_OID = "1.3.6.1.4.1.11129.2.1.17"
+SECURITY = {0: "software", 1: "TEE", 2: "StrongBox"}
+BOOT = {0: "verified", 1: "self-signed OS", 2: "unverified", 3: "failed"}
+
+
+def _tlvs(data):
+    """(tag number, contents) of each DER element in `data`; tag numbers above 30 use the long form."""
+    p = 0
+    while p < len(data):
+        first = data[p]; p += 1
+        tag = first & 0x1F
+        if tag == 0x1F:
+            tag = 0
+            while True:
+                b = data[p]; p += 1
+                tag = (tag << 7) | (b & 0x7F)
+                if not b & 0x80:
+                    break
+        length = data[p]; p += 1
+        if length & 0x80:
+            n = length & 0x7F
+            length = int.from_bytes(data[p:p + n], "big"); p += n
+        yield tag, data[p:p + length]
+        p += length
+
+
+def attestation_info(chain_der):
+    """The key attestation extension nearest the root, parsed per the Android schema: security
+    level, challenge, root of trust, patch level, model, app packages and signer digests.
+    The schema uses context tags above 30 that asn1crypto cannot load, so this walks the DER itself."""
+    from asn1crypto import x509
+    for der in reversed(chain_der):
+        cert = x509.Certificate.load(der)
+        ext = next((e for e in cert["tbs_certificate"]["extensions"] if e["extn_id"].dotted == ATTESTATION_OID), None)
+        if ext is None:
+            continue
+        kd = [v for _, v in _tlvs(next(_tlvs(ext["extn_value"].native))[1])]
+        # AuthorizationList entries are explicitly tagged: the contents are the inner element's DER.
+        auth = lambda seq: {tag: next(_tlvs(inner))[1] for tag, inner in _tlvs(seq)}
+        software, hardware = auth(kd[6]), auth(kd[7])
+        field = lambda tag: hardware.get(tag, software.get(tag))
+        rot = [v for _, v in _tlvs(field(704))] if field(704) is not None else None
+        packages, digests = [], []
+        if field(709) is not None:
+            sets = [v for _, v in _tlvs(next(_tlvs(field(709)))[1])]  # OCTET STRING holding the AttestationApplicationId SEQUENCE
+            packages = [tuple(v for _, v in _tlvs(pkg)) for _, pkg in _tlvs(sets[0])]
+            packages = [(name.decode(), int.from_bytes(ver, "big")) for name, ver in packages]
+            digests = [d.hex() for _, d in _tlvs(sets[1])]
+        return {
+            "security_level": int.from_bytes(kd[1], "big"),
+            "challenge": kd[4].hex(),
+            "boot_state": int.from_bytes(rot[2], "big") if rot else None,
+            "locked": rot[1] != b"\x00" if rot else None,
+            "os_patch_level": int.from_bytes(field(706), "big") if field(706) is not None else None,
+            "model": field(717).decode() if field(717) is not None else None,
+            "packages": packages,
+            "signer_digests": digests,
+        }
+    return None
+
+
+BUGBANE_PACKAGE = "org.osservatorionessuno.bugbane"
+# SHA-256 of Bugbane's release signing certificates, as the attestation reports them.
+BUGBANE_SIGNERS = {
+    "8d301b7e49106b30011fe36d869ffd313ce8115a44f4c4abdfd48f8507b42c50": "Osservatorio Nessuno release key",
+}
+
+
+def _chain_from_pem(pem):
+    import base64
+    blocks = [b for b in pem.split("-----END CERTIFICATE-----") if "-----BEGIN CERTIFICATE-----" in b]
+    return [base64.b64decode(b.split("-----BEGIN CERTIFICATE-----")[1].strip()) for b in blocks]
+
+
+def _signed_and_chained(statement, signature, chain, attestation_roots):
+    """(signature verifies with the chain's leaf and no other certificate, chain verifies to the roots, error text)."""
+    with tempfile.TemporaryDirectory() as t:
+        leaf = os.path.join(t, "leaf.pem"); open(leaf, "w").write(_pem(chain[0]))
+        rest = os.path.join(t, "chain.pem"); open(rest, "w").write("".join(_pem(c) for c in chain[1:]))
+        stmt = os.path.join(t, "statement.json"); open(stmt, "wb").write(statement)
+        sig = os.path.join(t, "statement.p7s"); open(sig, "wb").write(signature)
+        signed = subprocess.run(["openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", sig, "-content", stmt, "-certfile", leaf, "-noverify", "-out", os.devnull], capture_output=True, text=True)
+        # Google keeps expired factory roots trusted, so validity periods are not checked.
+        r = subprocess.run(["openssl", "verify", "-no_check_time", "-CAfile", attestation_roots, "-untrusted", rest, leaf], capture_output=True, text=True)
+    chained = r.returncode == 0 and ": OK" in r.stdout
+    return signed.returncode == 0, chained, (r.stderr.strip().splitlines() or ["?"])[-1][:120]
+
+
+def check_attestation(z, names, archive_root, attestation_roots, report):
+    """The statement and the two chains that vouch for it. `attestation`: a key minted for this
+    acquisition, with the statement's SHA-256 as challenge, signed it; its chain verifies to a Google
+    root, reports a hardware security level, and names Bugbane with a known release signer.
+    `identity`: when the statement names an identity key, that key's chain verifies too, its
+    fingerprint is the one named, and it signed the statement."""
+    d = proofs_dir(names)
+    if d + "attestation.pem" not in names:
+        report.skip("attestation", "none in export")
+        return
+    if d + "attestation.json" not in names or d + "attestation.p7s" not in names:
+        report.fail("attestation", "chain without a signed statement")
+        return
+    chain = _chain_from_pem(z.read(d + "attestation.pem").decode())
+    try:
+        info = attestation_info(chain)
+    except Exception as e:
+        report.fail("attestation", "extension does not parse: %s" % e)
+        return
+    if info is None:
+        report.fail("attestation", "no key attestation extension in the chain")
+        return
+    statement = z.read(d + "attestation.json")
+    try:
+        claims = json.loads(statement)
+    except ValueError:
+        claims = {}
+    if claims.get("archive_root") != archive_root:
+        report.fail("attestation", "the statement names %s, not the archive root" % str(claims.get("archive_root"))[:16])
+        return
+    if info["challenge"] != hashlib.sha256(statement).hexdigest():
+        report.fail("attestation", "the key was not minted for this statement: its challenge is not the statement's SHA-256")
+        return
+    patch = info["os_patch_level"]
+    versions = dict(info["packages"])
+    signers = [s for s in info["signer_digests"] if s in BUGBANE_SIGNERS]
+    if BUGBANE_PACKAGE in versions and signers:
+        build = "genuine Bugbane v%d (%s)" % (versions[BUGBANE_PACKAGE], BUGBANE_SIGNERS[signers[0]])
+    elif BUGBANE_PACKAGE in versions:
+        build = "Bugbane v%d from an UNKNOWN signer %s, not a release build" % (versions[BUGBANE_PACKAGE], (info["signer_digests"] or ["?"])[0][:16])
+    else:
+        build = "UNKNOWN app %s" % (", ".join("%s v%d" % p for p in info["packages"]) or "?")
+    summary = "%s, boot %s, bootloader %s, patch %s, model %s; %s" % (
+        SECURITY.get(info["security_level"], "?"), BOOT.get(info["boot_state"], "?"), "locked" if info["locked"] else "unlocked",
+        "%d-%02d" % (patch // 100, patch % 100) if patch else "?", info["model"] or "?", build)
+    if not shutil.which("openssl"):
+        report.skip("attestation", summary + "; signature and chain not checked (openssl not on PATH)")
+        return
+    signed, chained, err = _signed_and_chained(statement, z.read(d + "attestation.p7s"), chain, attestation_roots)
+    if not signed:
+        report.fail("attestation", summary + "; the statement is not signed by the attested key")
+    elif not chained:
+        report.fail("attestation", summary + "; chain does not verify to the anchors: " + err)
+    elif info["security_level"] == 0:
+        report.fail("attestation", summary + "; chain verifies to the anchors but the key is software only, which proves nothing about the hardware")
+    elif BUGBANE_PACKAGE not in versions or not signers:
+        report.fail("attestation", summary + "; the signing app is not a Bugbane release")
+    else:
+        report.ok("attestation", summary + "; key minted for this statement, which it signed; chain verifies to the Google attestation root")
+
+    identity = claims.get("identity")
+    if not identity:
+        return
+    if d + "identity.pem" not in names or d + "identity.p7s" not in names:
+        report.fail("identity", "the statement names identity key %s but the export has no identity chain or signature" % identity[:16])
+        return
+    ichain = _chain_from_pem(z.read(d + "identity.pem").decode())
+    fingerprint = hashlib.sha256(x509_public_key(ichain[0])).hexdigest()
+    if fingerprint != identity:
+        report.fail("identity", "the identity chain's key is %s, not the %s the statement names" % (fingerprint[:16], identity[:16]))
+        return
+    try:
+        iinfo = attestation_info(ichain)
+    except Exception:
+        iinfo = None
+    signed, chained, err = _signed_and_chained(statement, z.read(d + "identity.p7s"), ichain, attestation_roots)
+    if not signed:
+        report.fail("identity", "key %s did not sign the statement" % identity[:16])
+    elif not chained:
+        report.fail("identity", "key %s: chain does not verify to the anchors: %s" % (identity[:16], err))
+    elif iinfo is None or iinfo["security_level"] == 0:
+        report.fail("identity", "key %s is not in secure hardware" % identity[:16])
+    else:
+        report.ok("identity", "key %s signed the statement; the same key on every acquisition from this phone and app install" % identity[:16])
+
+
+def x509_public_key(der):
+    """The SubjectPublicKeyInfo of a certificate, DER."""
+    from asn1crypto import x509
+    return x509.Certificate.load(der)["tbs_certificate"]["subject_public_key_info"].dump()
+
+
 def default_ca_file():
     try:
         import certifi
@@ -491,7 +679,7 @@ def check_ots(z, names, digest, report):
             report.fail(label, "commits to the digest but does not parse as an OpenTimestamps proof: %s" % e)
 
 
-def verify_export(path, passphrase="", ca_file=None, trusted_lists=(), lotl=None):
+def verify_export(path, passphrase="", ca_file=None, trusted_lists=(), lotl=None, attestation_roots=None):
     """Library entry point: returns a Report; `report.failed` says whether anything failed."""
     report = Report()
     try:
@@ -500,7 +688,7 @@ def verify_export(path, passphrase="", ca_file=None, trusted_lists=(), lotl=None
         # No exception text here: it comes from a call that saw the passphrase.
         report.fail("decrypt", "cannot decrypt or open the export: wrong passphrase, or not an age file holding a ZIP")
         return report
-    run_checks(z, ca_file, list(trusted_lists), lotl, report)
+    run_checks(z, ca_file, list(trusted_lists), lotl, attestation_roots or os.path.join(HERE, "fixtures", "attestation-roots.pem"), report)
     return report
 
 
@@ -511,26 +699,29 @@ def main():
     ap.add_argument("--ca-file", help="PEM bundle of roots for webpki tokens (default: certifi)")
     ap.add_argument("--trusted-list", action="append", default=[], help="national trusted list XML, repeatable; needed for eidas tokens")
     ap.add_argument("--lotl", help="the EU list of lists XML, to check each trusted list's signer against it")
+    ap.add_argument("--attestation-roots", help="PEM bundle of Android key attestation roots (default: Google's, bundled)")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     args = ap.parse_args()
     passphrase = args.passphrase
     if passphrase is None and open(args.export, "rb").read(21) == b"age-encryption.org/v1":
         import getpass
         passphrase = getpass.getpass("export passphrase: ")
-    report = verify_export(args.export, passphrase or "", args.ca_file, args.trusted_list, args.lotl)
+    report = verify_export(args.export, passphrase or "", args.ca_file, args.trusted_list, args.lotl, args.attestation_roots)
     return finish(report, args)
 
 
-def run_checks(z, ca_file, trusted_lists, lotl, report):
+def run_checks(z, ca_file, trusted_lists, lotl, attestation_roots, report):
     names = set(z.namelist())
     trusted_lists = check_trusted_lists(trusted_lists, lotl, report)
     objects = check_artifacts(z, names, report)
     if objects:
+        archive_root = ers_root(objects.values())
         digest = check_commitment(z, names, objects, report)
         check_container(z, names, objects, report)
         if digest:
             check_tokens(z, names, digest, ca_file, trusted_lists, report)
             check_ots(z, names, digest, report)
+            check_attestation(z, names, archive_root, attestation_roots, report)
 
 
 def finish(report, args):

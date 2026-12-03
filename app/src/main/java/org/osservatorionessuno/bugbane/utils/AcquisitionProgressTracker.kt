@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.osservatorionessuno.bugbane.MainActivity
 import org.osservatorionessuno.bugbane.R
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import org.osservatorionessuno.bugbane.workers.TimestampWorker
 import org.osservatorionessuno.cadb.AdbManager
 import org.osservatorionessuno.qf.AcquisitionRunner

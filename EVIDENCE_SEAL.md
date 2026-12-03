@@ -1,7 +1,8 @@
 # Evidence seal
 
 This document describes the evidence seal: how Bugbane binds an acquisition to a point in
-time and how a third party verifies that binding. It covers the data model, the on-device logic, the gateway, the
+time and to the device state and app build that produced it, and how a third party verifies
+those bindings. It covers the data model, the on-device logic, the gateway, the
 export format and the verification procedure.
 
 ## 1. Definitions
@@ -9,12 +10,16 @@ export format and the verification procedure.
 | term | definition |
 |---|---|
 | archive | `acquisition.age`: an age v1 file whose plaintext is a ZIP. Written once, never modified. |
-| data object | A ZIP entry covered by the commitment: every artifact listed in `hashes.csv` (including `command.log`), `hashes.csv` itself and `acquisition.json`. An artifact the free-space guard cut short is listed with the digest of the bytes stored and named in `acquisition.json` under `truncated_artifacts`, so nothing in the archive is outside the commitment. |
+| data object | An entry covered by the commitment: every artifact listed in `hashes.csv` (including `command.log`), `hashes.csv` itself, `acquisition.json`, and, when the device attests, the three attestation files. An artifact the free-space guard cut short is listed with the digest of the bytes stored and named in `acquisition.json` under `truncated_artifacts`, so nothing in the archive is outside the commitment. |
 | digest | SHA-256 of a data object's bytes. For artifacts, the value listed in `hashes.csv`. |
-| commitment | The RFC 4998 root over the data objects taken as one data group: `SHA-256(d₁ ‖ d₂ ‖ … ‖ dₙ)` with the digests sorted as byte strings; for `n = 1` the single digest. Stored as hex in `evidence/ers-root.sha256`. |
-| proof | A statement, issued by a third party, that the commitment existed at or before a time. |
+| archive root | The RFC 4998 root over the archive's data objects taken as one data group: `SHA-256(d₁ ‖ d₂ ‖ … ‖ dₙ)` with the digests sorted as byte strings; for `n = 1` the single digest. Computed when the archive closes; the attestation statement names it. |
+| commitment | The same root over the archive's data objects plus the attestation files; equal to the archive root when there is no attestation. Stored as hex in `evidence/ers-root.sha256`; every time proof attests it, so the timestamps cover the attestation too. |
+| proof | A statement, issued by a third party, that the commitment existed at or before a time, or that it was signed by a given app build on a device in a given state. |
+| statement | `evidence/attestation.json`: the archive root, the acquisition id, the target device's identifiers as it reported them over ADB, the app version, the identity key's fingerprint on an analyst's phone, the time. Signed by the acquisition's attestation key and, on an analyst's phone, by the identity key. |
+| attestation key | A key generated in secure hardware for one acquisition, with the SHA-256 of the statement as attestation challenge, deleted after signing. Its chain is a snapshot of the phone at that moment. |
+| identity key | A key generated once in secure hardware on an analyst's phone and kept. Its fingerprint (SHA-256 of its public key) is the same on every acquisition the phone makes. |
 | sidecar | The plaintext directory `evidence/` next to the archive, holding the commitment and the proofs. |
-| kind | One of the three proof types: `webpki`, `eidas`, `ots`. |
+| kind | One of the four proof types: `webpki`, `eidas`, `ots`, `attestation`. |
 | pool | The set of RFC 3161 authorities the gateway may use for a kind. |
 
 ## 2. Proof kinds
@@ -24,9 +29,22 @@ export format and the verification procedure.
 | `webpki` | RFC 3161 time-stamp token | DigiCert, Sectigo, GlobalSign, Certum, SSL.com, IdenTrust, QuoVadis | roots in browser root stores | the commitment existed before the token's `genTime` |
 | `eidas` | RFC 3161 time-stamp token from a qualified trust service provider | Belgian federal TSA, Izenpe | the national trusted lists under ETSI TS 119 612 | a qualified electronic time stamp under eIDAS art. 42 |
 | `ots` | OpenTimestamps detached proof | calendars `alice`, `bob` | the Bitcoin block chain | the commitment existed before a given block |
+| `attestation` | Android key attestation certificate chains, CMS signatures (RFC 5652) over the statement | the device's secure hardware (StrongBox or TEE), through Google's provisioning | Google's hardware attestation roots | a key minted for this statement, held by the named app package and signing certificate on a device of the stated model, verified-boot state, bootloader lock and patch level at that moment, signed it; on an analyst's phone, so did the phone's identity key |
 
-All kinds bind to the same 32-byte commitment. Members of a pool are interchangeable. Users
-get `webpki` by default; analysts choose on an onboarding slide that proposes every kind.
+All kinds bind to the same 32-byte commitment. Members of a pool are interchangeable. The
+first three are time proofs obtained over the network; `attestation` is produced on the device
+at the end of the acquisition without any network, before the commitment is fixed. A chain
+describes the phone as it was when its key was generated, so each acquisition gets its own key,
+minted over the statement's hash; the identity key is only for continuity and only on analysts'
+phones, so users' exports carry no persistent identifier. Users get `webpki` and `attestation`
+by default; analysts choose on an onboarding slide that proposes every kind, with every kind
+preselected. Under the attestation switch, on the analyst slide and in Settings, a line shows
+what the phone's own attestation says about it right now (from a throwaway probe key):
+security level, boot state, bootloader lock, patch level, and for analysts the identity key's
+fingerprint.
+An analyst whose phone has no hardware attestation, a software-only key, an unlocked bootloader
+or an unverified boot is warned beneath it: every export records that state, which weakens both
+the protection of the data and the credibility of the evidence. Users see the line, not the warning.
 Settings can change the choice later. On emulators no kind is selected by default or proposed.
 
 ## 3. Components
@@ -35,6 +53,7 @@ Settings can change the choice later. On emulators no kind is selected by defaul
 flowchart LR
   subgraph phone
     W[EncryptedAcquisitionWriter<br/>computes the commitment]
+    K[KeyAttestation<br/>signs the statement with the attested key]
     J[TimestampWorker<br/>asks for missing kinds]
     S[(sidecar<br/>evidence/)]
     E[AcquisitionExport<br/>builds the ASiC-E export]
@@ -49,6 +68,7 @@ flowchart LR
   CAL[OTS calendars]
   CA[CA CRL and OCSP services]
   W --> S
+  K --> S
   J --> R --> T
   T --> TSA
   T --> CAL
@@ -62,6 +82,7 @@ flowchart LR
 |---|---|---|
 | `EncryptedAcquisitionWriter` | app, `qf/storage` | writes the ZIP inside age; records each data object's digest; computes the commitment after the index is written |
 | `AcquisitionRunner` | app, `qf` | writes `evidence/ers-root.sha256` after the archive is closed |
+| `KeyAttestation` | app, `timestamp` | writes the statement, mints the acquisition's key over its hash, signs with it and with the identity key, stores the chains, deletes the acquisition key |
 | `TimestampWorker` | app, `workers` | WorkManager job; requests the selected kinds that are still missing |
 | `AcquisitionTimestamper` | app, `timestamp` | builds the request, validates replies, stores proofs |
 | `RevocationCollector`, `OtsCompleter`, `EvidenceWorker` | app, `timestamp`, `workers` | a day after the tokens, then daily: collect CRL and OCSP data per chain level, evaluate the signer, complete the OTS proof |
@@ -81,9 +102,10 @@ sequenceDiagram
   participant J as TimestampWorker
   participant G as gateway (via OHTTP)
   participant U as TSAs / calendar
-  A->>A: write artifacts, hashes.csv, acquisition.json; collect digests
-  A->>S: ers-root.sha256 = commitment
-  A->>J: enqueue (only if a kind is selected)
+  A->>A: write artifacts, hashes.csv, acquisition.json; collect digests; archive root
+  A->>S: attestation.json over the archive root, attestation.p7s, attestation.pem (if selected; StrongBox, else TEE)
+  A->>S: ers-root.sha256 = commitment over archive objects + attestation files
+  A->>J: enqueue (only if a network kind is selected)
   loop until selected kinds stored, at most 12 attempts
     J->>G: POST /v1/timestamp?want=<missing kinds> (TimeStampReq over the commitment)
     G->>U: one TSA per pool, random; digest to one calendar
@@ -112,6 +134,8 @@ sequenceDiagram
 | signer chains to a root in the device's trust store at `genTime`, revocation disabled | `webpki`, display only | label "not verified by this device" |
 | signer revoked: a CRL issued and signed by the signer's CA listing its serial, or an OCSP response signed by that CA (or its OCSP-signing delegate) with status revoked | level 0 of each token, after collection | `<tsa>.<pool>.revoked` written with the revocation time; the pool counts as missing; a token from another authority is requested; the revoked token is kept |
 | header, version, SHA-256 op and digest equal the commitment | `ots` | reply discarded |
+| attestation extension taken from the certificate nearest the root; chain signatures verify down to a key in the bundled Google roots, validity periods ignored; the CMS signature over the statement verifies with the chain's leaf | `attestation`, display only | labels "chain not verified", "statement not signed" |
+| the statement's hash equals the acquisition key's challenge; the identity signature and chain; the signer digest against the release keys | `attestation` | not checked on the phone; the verifier does |
 
 Qualified status of `eidas` signers is not checked on the phone; the device has no copy of the
 trusted lists. Chain checks do not fetch anything.
@@ -151,6 +175,10 @@ sequenceDiagram
 | `META-INF/evidence/<tsa>.<pool>.tsr` | sidecar | `TimeStampResp`, DER, verbatim |
 | `META-INF/evidence/opentimestamps.ots` | sidecar | OTS proof as received, pending |
 | `META-INF/evidence/opentimestamps.bitcoin.ots` | sidecar | the same proof completed with the calendar's continuation up to a Bitcoin block header attestation |
+| `META-INF/evidence/attestation.json` | sidecar | the statement |
+| `META-INF/evidence/attestation.p7s` | sidecar | detached CMS `SignedData` over the statement by the acquisition's key, DER, no certificates embedded |
+| `META-INF/evidence/attestation.pem` | sidecar | the acquisition key's attestation chain, leaf first, PEM; challenge = SHA-256 of the statement |
+| `META-INF/evidence/identity.p7s`, `identity.pem` | sidecar, analysts | the identity key's detached signature over the statement and its attestation chain |
 | `META-INF/evidence/<tsa>.<pool>.L<n>.crl`, `.ocsp` | sidecar | revocation data for chain level `n` of that token's signer (0 = signer), DER |
 | `META-INF/evidencerecord00N.ers` | export | RFC 4998 `EvidenceRecord`: the data group and token N as archive timestamp |
 | `META-INF/ASiCEvidenceRecordManifest00N.xml` | export | ETSI EN 319 162 manifest: data objects, digests, reference to record N |
@@ -186,20 +214,21 @@ status is evaluated on the phone as in section 4.2; higher levels are collected 
 ## 6. Verification
 
 Inputs: the export, its passphrase, a root bundle for `webpki`, the national trusted lists for
-`eidas`.
+`eidas`, Google's attestation roots for `attestation` (bundled with the verifier).
 
 | step | check | tool |
 |---|---|---|
 | 1 | decrypt; every `hashes.csv` entry is present with the listed SHA-256 | `age`, `sha256sum` or `bugbane-verify` |
-| 2 | recompute the commitment from the data objects; equals `ers-root.sha256` | `bugbane-verify` |
+| 2 | recompute the archive root from the archive's data objects and the commitment from those plus the attestation files; the commitment equals `ers-root.sha256` | `bugbane-verify` |
 | 3 | `mimetype` is first; each manifest's digests match the entries and its record exists | `bugbane-verify` |
 | 4 | each token: granted, imprint = commitment, signature and chain to a root | `openssl ts -verify -digest <root> -sha256 -in <token> -CAfile <bundle>` |
 | 5 | each trusted list: its XMLDSig verifies with the embedded certificate, and that certificate is one the list of lists names for the territory; the list of lists itself is signed by a certificate published in the Official Journal (pinned in `verify/fixtures/lotl-signers.pem`). Then each `eidas` signer: a granted `QTST` service on its verified national list at `genTime` | `bugbane-verify --trusted-list --lotl` |
 | 5a | signer revocation: level-0 CRL verified against the issuing CA and searched for the serial; OCSP response verified and read; revoked before `genTime` fails the token, after it is reported | `bugbane-verify` (openssl for signatures) |
 | 6 | each evidence record validates for each data object | BouncyCastle `ERSEvidenceRecord.validatePresent`, or EU DSS on the container |
 | 7 | OTS proof: commits to the root; pending or anchored at block height | `ots upgrade`, `ots verify` |
+| 8 | attestation: the statement names the archive root and its SHA-256 is the acquisition key's challenge; the CMS signature verifies with that chain's leaf and no other certificate; the chain verifies to a Google root; the extension nearest the root reports a hardware security level, and the package is Bugbane with a signing digest among the release keys pinned in the verifier; boot state, lock, patch level, model and version are read. When the statement names an identity key: its chain's key is that fingerprint, it signed the statement, its chain verifies to a Google root at a hardware level; the fingerprint is reported for comparison across exports | `bugbane-verify`, `openssl cms -verify -binary -inform DER -in <p7s> -content <json> -certfile <leaf> -noverify`, `openssl verify -no_check_time -CAfile <roots> -untrusted <chain> <leaf>` |
 
-`bugbane-verify` performs 1–5 and 7, reports 6 as present, exits 0 when nothing failed and
+`bugbane-verify` performs 1–5, 7 and 8, reports 6 as present, exits 0 when nothing failed and
 marks checks it could not run as skipped.
 
 ## 7. Privacy
@@ -224,6 +253,7 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 | container | ETSI EN 319 162 ASiC-E; ZIP (PKWARE APPNOTE, ZIP64); androidqf layout |
 | certificate validation | RFC 5280 (PKIX, CRL); RFC 6960 (OCSP) |
 | Bitcoin anchoring | OpenTimestamps detached proof format and calendar protocol |
+| device attestation | Android key attestation: extension `1.3.6.1.4.1.11129.2.1.17`, `KeyDescription` schema v300; Google hardware attestation roots and revocation status list at `android.googleapis.com/attestation/status` |
 | transport | RFC 9458 (Oblivious HTTP); RFC 9292 (Binary HTTP); draft-ietf-ohai-chunked-ohttp |
 | encryption | age v1; STREAM with ChaCha20-Poly1305, 64 KiB chunks; scrypt recipient for exports |
 
@@ -236,6 +266,7 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 | export with evidence records and manifests | implemented |
 | offline verifier | implemented; evidence records and revocation data reported, not validated |
 | revocation data per chain level | implemented: collected daily after the tokens; signer status evaluated, replacement token requested on revocation |
+| device attestation | implemented: per-acquisition key over the statement's hash, analyst identity key, release signer pinning in the verifier; covered by the timestamps; the Google status list is not consulted; no QR display of the fingerprint yet |
 | OTS completion (Bitcoin attestation) | implemented: the daily job replays the pending proof to the calendar commitment, fetches the continuation via the gateway, splices and stores it |
 | ERS timestamp renewal before signer expiry | planned |
 | hash renewal (new digest algorithm) | not supported; needs the artifact bytes |
@@ -244,7 +275,9 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 
 ## 10. Limitations
 
-- The proofs state when the commitment existed and what it covers. They do not identify the device or the operator.
+- The time proofs state by when the commitment existed and what it covers; nothing bounds when the acquisition began. The attestation states which app build signed the statement and on what kind of device, in what state at that moment: attestation keys are batch keys shared by many devices of a model, so a chain identifies a model, never a unit; the identity key's fingerprint links acquisitions of one analyst phone and app install, and changes on reinstall; it is a signature by the app, not a field the hardware attests. ID attestation (IMEI, serial) needs a privileged permission the app cannot hold: the target identifiers in the statement are what the acquired device reported over ADB, vouched for by the attested build, not by the hardware. Key attestation describes boot state and build, not runtime integrity: a compromised but locked phone signs with full marks. Nothing identifies the operator.
+- Attestation needs factory-provisioned keys: present on Google-certified devices and on GrapheneOS, absent on emulators and most custom ROMs, where the kind is reported as unavailable. A software-only key or an unlocked bootloader is recorded as such, never hidden.
+- The attestation chain is not checked against Google's revocation status list, neither on the phone nor by the verifier.
 - Time-stamping certificates are outside Certificate Transparency; the trusted lists are signed but not append-only logged. Only the Bitcoin proof is publicly logged.
 - A replacement token obtained after a revocation proves existence as of its own time; the original time rests on the other proofs.
 - A kind enabled in Settings after an acquisition is not fetched for that acquisition.

@@ -47,6 +47,7 @@ class EncryptedAcquisitionWriter(
     private val writtenPaths = mutableSetOf<String>()
     // Every data object the commitment covers: artifacts as hashed, then the manifest and the index.
     private val objects = mutableListOf<DigestData>()
+    val dataObjects: List<DigestData> get() = objects
     private var indexWritten = false
     private val hashManifest = ByteArrayOutputStream()
     private var hashManifestArchived = false

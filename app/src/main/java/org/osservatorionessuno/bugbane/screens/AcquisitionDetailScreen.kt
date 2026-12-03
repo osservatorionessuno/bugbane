@@ -52,6 +52,7 @@ import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
 import org.osservatorionessuno.bugbane.timestamp.OtsCompleter
 import org.osservatorionessuno.bugbane.timestamp.RevocationCollector
 import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
 import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import java.time.ZoneId
@@ -1044,10 +1045,30 @@ private fun evidenceRows(context: android.content.Context, acquisitionDir: File)
             when (kind) {
                 "webpki" -> R.string.acquisition_seal_webpki
                 "eidas" -> R.string.acquisition_seal_eidas
+                KeyAttestation.KIND -> R.string.acquisition_seal_attestation
                 else -> R.string.acquisition_seal_ots
             }
         )
-        val state = if (kind == AcquisitionTimestamper.OTS) {
+        val state = if (kind == KeyAttestation.KIND) {
+            val file = File(dir, KeyAttestation.CHAIN_FILE)
+            if (!file.isFile) pendingOrOff(kind).replace(context.getString(R.string.acquisition_seal_pending), context.getString(R.string.acquisition_seal_attestation_unavailable)) else {
+                val chain = runCatching { KeyAttestation.chain(file.readText()) }.getOrDefault(emptyList())
+                val info = KeyAttestation.info(chain)
+                if (info == null) context.getString(R.string.acquisition_seal_attestation_unavailable) else {
+                    val level = context.getString(when (info.securityLevel) { 2 -> R.string.acquisition_seal_strongbox; 1 -> R.string.acquisition_seal_tee; else -> R.string.acquisition_seal_software })
+                    val boot = context.getString(when (info.bootState) { 0 -> R.string.acquisition_seal_boot_verified; 1 -> R.string.acquisition_seal_boot_selfsigned; 2 -> R.string.acquisition_seal_boot_unverified; 3 -> R.string.acquisition_seal_boot_failed; else -> R.string.acquisition_seal_boot_unknown })
+                    val lock = context.getString(if (info.locked == true) R.string.acquisition_seal_locked else R.string.acquisition_seal_unlocked)
+                    val patch = info.osPatchLevel?.let { "%d-%02d".format(it / 100, it % 100) } ?: "?"
+                    val chainOk = context.getString(if (KeyAttestation.chainsTo(chain, KeyAttestation.googleRoots(context))) R.string.acquisition_seal_attestation_chain_ok else R.string.acquisition_seal_attestation_chain_unverified)
+                    val statement = runCatching { File(dir, KeyAttestation.STATEMENT_FILE).readBytes() }.getOrNull()
+                    val signed = statement != null && runCatching { KeyAttestation.signed(statement, File(dir, KeyAttestation.SIGNATURE_FILE).readBytes(), chain.first()) }.getOrDefault(false)
+                    val signedLabel = context.getString(if (signed) R.string.acquisition_seal_attestation_signed else R.string.acquisition_seal_attestation_unsigned)
+                    val identity = statement?.let { runCatching { org.json.JSONObject(String(it)).optString("identity").ifEmpty { null } }.getOrNull() }
+                    listOfNotNull(level, context.getString(R.string.acquisition_seal_boot, boot), context.getString(R.string.acquisition_seal_bootloader, lock), context.getString(R.string.acquisition_seal_patch, patch),
+                        identity?.let { context.getString(R.string.acquisition_seal_key, it.take(16)) }, chainOk, signedLabel).joinToString(", ")
+                }
+            }
+        } else if (kind == AcquisitionTimestamper.OTS) {
             val height = File(dir, OtsCompleter.COMPLETED_FILE).takeIf { it.isFile }?.let { OtsCompleter.bitcoinHeight(it.readBytes()) }
             when {
                 height != null -> context.getString(R.string.acquisition_seal_ots_anchored, height)
