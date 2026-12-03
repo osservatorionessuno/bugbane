@@ -2,8 +2,11 @@
 """Verify a Bugbane export offline: artifacts against hashes.csv, and the timestamp proofs
 against the manifest digest they attest.
 
-    bugbane_verify.py acquisition-XXXX.zip.age --passphrase "..." [--ca-file roots.pem]
+    bugbane_verify.py acquisition-XXXX.zip.age [--ca-file roots.pem]
                       [--trusted-list BE.xml --trusted-list ES.xml] [--json]
+
+The passphrase is asked for without echo; --passphrase "..." passes it instead, for scripts.
+The decrypted archive stays in memory; temporary files hold certificates and tokens only.
 
 Checks, in order: every artifact listed in hashes.csv is present with the listed sha256;
 the commitment (META-INF/evidence/ers-root.sha256, the RFC 4998 hash-tree root over every
@@ -427,12 +430,16 @@ def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("export", help="acquisition-*.zip.age (or an already decrypted .zip)")
-    ap.add_argument("--passphrase", help="export passphrase (omit for a plain .zip)")
+    ap.add_argument("--passphrase", help="export passphrase; without it an age file prompts for it (keeps it out of shell history and the process list)")
     ap.add_argument("--ca-file", help="PEM bundle of roots for webpki tokens (default: certifi)")
     ap.add_argument("--trusted-list", action="append", default=[], help="national trusted list XML, repeatable; needed for eidas tokens")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     args = ap.parse_args()
-    report = verify_export(args.export, args.passphrase or "", args.ca_file, args.trusted_list)
+    passphrase = args.passphrase
+    if passphrase is None and open(args.export, "rb").read(21) == b"age-encryption.org/v1":
+        import getpass
+        passphrase = getpass.getpass("export passphrase: ")
+    report = verify_export(args.export, passphrase or "", args.ca_file, args.trusted_list)
     return finish(report, args)
 
 
