@@ -194,7 +194,7 @@ Inputs: the export, its passphrase, a root bundle for `webpki`, the national tru
 | 2 | recompute the commitment from the data objects; equals `ers-root.sha256` | `bugbane-verify` |
 | 3 | `mimetype` is first; each manifest's digests match the entries and its record exists | `bugbane-verify` |
 | 4 | each token: granted, imprint = commitment, signature and chain to a root | `openssl ts -verify -digest <root> -sha256 -in <token> -CAfile <bundle>` |
-| 5 | each `eidas` signer: a granted `QTST` service on its national list at `genTime` | `bugbane-verify --trusted-list` |
+| 5 | each trusted list: its XMLDSig verifies with the embedded certificate, and that certificate is one the list of lists names for the territory; the list of lists itself is signed by a certificate published in the Official Journal (pinned in `verify/fixtures/lotl-signers.pem`). Then each `eidas` signer: a granted `QTST` service on its verified national list at `genTime` | `bugbane-verify --trusted-list --lotl` |
 | 5a | signer revocation: level-0 CRL verified against the issuing CA and searched for the serial; OCSP response verified and read; revoked before `genTime` fails the token, after it is reported | `bugbane-verify` (openssl for signatures) |
 | 6 | each evidence record validates for each data object | BouncyCastle `ERSEvidenceRecord.validatePresent`, or EU DSS on the container |
 | 7 | OTS proof: commits to the root; pending or anchored at block height | `ots upgrade`, `ots verify` |

@@ -5,6 +5,8 @@ import io
 import os
 import zipfile
 
+import pytest
+
 import bugbane_verify as v
 
 HERE = os.path.dirname(__file__)
@@ -94,3 +96,41 @@ def test_revocation_data_is_verified_against_the_issuer():
     assert r.items[0]["status"] == "ok"
     assert "L0 CRL" in r.items[0]["detail"] and "(verified)" in r.items[0]["detail"]
     assert "OCSP good" in r.items[0]["detail"]
+
+
+def signed_trusted_list(path, tamper=False):
+    """`trusted_list_for`'s minimal list, enveloped-signed with a throwaway key; `tamper` edits it after signing."""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    from lxml import etree
+    from signxml import XMLSigner
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TL signer test")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256())
+    root = etree.fromstring(open(path, "rb").read())
+    signed = XMLSigner().sign(root, key=key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), cert=cert.public_bytes(serialization.Encoding.PEM).decode())
+    data = etree.tostring(signed)
+    if tamper:
+        data = data.replace(b"TSU test", b"TSU other")
+    open(path, "wb").write(data)
+    return path
+
+
+def test_trusted_list_signature_is_verified_and_a_tampered_list_is_rejected(tmp_path):
+    pytest.importorskip("signxml")
+    token = fixture("digicert.tsr")
+    good = signed_trusted_list(trusted_list_for(v.parse_token(token)["signer_der"], str(tmp_path / "good.xml")))
+    bad = signed_trusted_list(trusted_list_for(v.parse_token(token)["signer_der"], str(tmp_path / "bad.xml")), tamper=True)
+    r = v.Report()
+    assert v.check_trusted_lists([good, bad], None, r) == [good]
+    assert [i["status"] for i in r.items] == ["ok", "FAIL"], r.items
+    assert "embedded certificate" in r.items[0]["detail"]
+    # Without signxml-verifiable lists the eidas check sees only the good one.
+    z = export_with(token)
+    r2 = v.Report()
+    v.check_tokens(z, set(z.namelist()), IMPRINT, None, [good], r2)
+    assert r2.items[0]["status"] == "ok"

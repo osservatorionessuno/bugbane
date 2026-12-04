@@ -169,6 +169,74 @@ def check_container(z, names, objects, report):
             report.ok(label, "%d data objects match; record %s present (validate it with BouncyCastle or EU DSS)" % (n, sig.get("URI").split("/")[-1]))
 
 
+LOTL_SIGNERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "lotl-signers.pem")
+DS_NS = "{http://www.w3.org/2000/09/xmldsig#}"
+
+
+def _pem_certs(text):
+    """DER of every certificate in a PEM bundle."""
+    import base64
+    return [base64.b64decode(b.split("-----BEGIN CERTIFICATE-----")[1].strip())
+            for b in text.split("-----END CERTIFICATE-----") if "-----BEGIN CERTIFICATE-----" in b]
+
+
+def check_trusted_lists(paths, lotl, report):
+    """Verify each list's enveloped XMLDSig with the certificate it embeds, then check that signer
+    against the list of lists (`lotl`), whose own signer must be one of the certificates the EU
+    publishes in the Official Journal (pinned in fixtures/lotl-signers.pem). Returns the paths
+    whose signature verified; without signxml every path is returned and the check is skipped."""
+    import base64
+    if not paths:
+        return []
+    try:
+        from lxml import etree
+        from signxml import XMLVerifier
+    except ImportError:
+        report.skip("trusted lists", "signatures not verified: install signxml")
+        return list(paths)
+
+    def signed_by(path):
+        data = open(path, "rb").read()
+        root = etree.fromstring(data)
+        der = base64.b64decode(root.find(DS_NS + "Signature").find(".//" + DS_NS + "X509Certificate").text)
+        XMLVerifier().verify(data, x509_cert=_pem(der), expect_references=None)
+        return root, hashlib.sha256(der).hexdigest()
+
+    pointers = None
+    if lotl:
+        try:
+            root, signer = signed_by(lotl)
+            pinned = {hashlib.sha256(c).hexdigest() for c in _pem_certs(open(LOTL_SIGNERS).read())}
+            if signer in pinned:
+                report.ok("list of lists", "signature verifies with a signer published in the Official Journal")
+                pointers = {}
+                for p in root.iter(TSL_NS + "OtherTSLPointer"):
+                    territory = p.findtext(".//" + TSL_NS + "SchemeTerritory")
+                    pointers.setdefault(territory, set()).update(hashlib.sha256(base64.b64decode(c.text)).hexdigest() for c in p.iter(TSL_NS + "X509Certificate"))
+            else:
+                report.fail("list of lists", "signed by %s, not a signer published in the Official Journal" % signer[:16])
+        except Exception as e:
+            report.fail("list of lists", "signature does not verify: %s" % str(e)[:120])
+    good = []
+    for path in paths:
+        label = "trusted list " + os.path.basename(path)
+        try:
+            root, signer = signed_by(path)
+        except Exception as e:
+            report.fail(label, "signature does not verify: %s" % str(e)[:120])
+            continue
+        territory = root.findtext(".//" + TSL_NS + "SchemeTerritory") or "?"
+        if pointers is None:
+            report.ok(label, "%s: signature verifies with its embedded certificate %s; pass --lotl to check that signer against the list of lists" % (territory, signer[:16]))
+        elif signer in pointers.get(territory, ()):
+            report.ok(label, "%s: signature verifies with a signer the list of lists names for %s" % (territory, territory))
+        else:
+            report.fail(label, "%s: signed by %s, which the list of lists does not name for %s" % (territory, signer[:16], territory))
+            continue
+        good.append(path)
+    return good
+
+
 def load_trusted_lists(paths):
     """sha256(cert DER) -> list of (status, since datetime, territory, service name), newest first."""
     import base64
@@ -423,7 +491,7 @@ def check_ots(z, names, digest, report):
             report.fail(label, "commits to the digest but does not parse as an OpenTimestamps proof: %s" % e)
 
 
-def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
+def verify_export(path, passphrase="", ca_file=None, trusted_lists=(), lotl=None):
     """Library entry point: returns a Report; `report.failed` says whether anything failed."""
     report = Report()
     try:
@@ -432,7 +500,7 @@ def verify_export(path, passphrase="", ca_file=None, trusted_lists=()):
         # No exception text here: it comes from a call that saw the passphrase.
         report.fail("decrypt", "cannot decrypt or open the export: wrong passphrase, or not an age file holding a ZIP")
         return report
-    run_checks(z, ca_file, list(trusted_lists), report)
+    run_checks(z, ca_file, list(trusted_lists), lotl, report)
     return report
 
 
@@ -442,18 +510,20 @@ def main():
     ap.add_argument("--passphrase", help="export passphrase; without it an age file prompts for it (keeps it out of shell history and the process list)")
     ap.add_argument("--ca-file", help="PEM bundle of roots for webpki tokens (default: certifi)")
     ap.add_argument("--trusted-list", action="append", default=[], help="national trusted list XML, repeatable; needed for eidas tokens")
+    ap.add_argument("--lotl", help="the EU list of lists XML, to check each trusted list's signer against it")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     args = ap.parse_args()
     passphrase = args.passphrase
     if passphrase is None and open(args.export, "rb").read(21) == b"age-encryption.org/v1":
         import getpass
         passphrase = getpass.getpass("export passphrase: ")
-    report = verify_export(args.export, passphrase or "", args.ca_file, args.trusted_list)
+    report = verify_export(args.export, passphrase or "", args.ca_file, args.trusted_list, args.lotl)
     return finish(report, args)
 
 
-def run_checks(z, ca_file, trusted_lists, report):
+def run_checks(z, ca_file, trusted_lists, lotl, report):
     names = set(z.namelist())
+    trusted_lists = check_trusted_lists(trusted_lists, lotl, report)
     objects = check_artifacts(z, names, report)
     if objects:
         digest = check_commitment(z, names, objects, report)
