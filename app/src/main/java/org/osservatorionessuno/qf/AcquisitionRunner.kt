@@ -424,8 +424,9 @@ class AcquisitionRunner(
                 // Unlike androidqf, written before acquisition.json (the index must be the last entry).
                 runCatching { writer.writeCommandLog(log.toByteArray()) }
                     .onFailure { Log.e(TAG, "Failed to write $COMMAND_LOG_FILE", it) }
-                index = if (cancelled) index.markAsCancelled(completed)
-                    else index.markAsFinished(completed, failedModules, skippedModules, moduleErrors)
+                index = (if (cancelled) index.markAsCancelled(completed)
+                    else index.markAsFinished(completed, failedModules, skippedModules, moduleErrors))
+                    .copy(truncatedArtifacts = writer.truncatedArtifacts.toList())
                 writer.writeIndex(index)
                 output = acquisitionDir
             } catch (io: IOException) {

@@ -55,6 +55,9 @@ class EncryptedAcquisitionWriter(
     /** True once a write hit the free-space reserve. */
     val outOfSpace: Boolean get() = guard.tripped
 
+    /** Artifacts the reserve cut short, in order; listed in the manifest with the digest of the bytes actually stored. */
+    val truncatedArtifacts = mutableListOf<String>()
+
     /** Hex RFC 4998 root over the archive's data objects; null until the index is written. */
     var commitment: String? = null
         private set
@@ -71,11 +74,10 @@ class EncryptedAcquisitionWriter(
         onArtifactOpened?.invoke(name)
         lateinit var stream: DigestingOutputStream
         stream = DigestingOutputStream(writer.putEntry(name, modifiedTime), guard) { sha256 ->
-            // A truncated artifact's hash would be wrong; skip its manifest entry.
-            if (!guard.tripped) {
-                hashManifest.write(ArtifactHashes.formatLine(name, sha256).toByteArray(Charsets.UTF_8))
-                objects += DigestData(name, Hex.decode(sha256))
-            }
+            // Listed even when truncated, so everything in the archive is under the commitment; the index names the truncated ones.
+            hashManifest.write(ArtifactHashes.formatLine(name, sha256).toByteArray(Charsets.UTF_8))
+            objects += DigestData(name, Hex.decode(sha256))
+            if (guard.tripped) truncatedArtifacts += name
             onArtifact?.invoke(name, stream.bytesWritten, sha256.takeUnless { guard.tripped })
         }
         return stream

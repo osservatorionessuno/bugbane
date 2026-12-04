@@ -43,6 +43,8 @@ data class AcquisitionIndex(
     // "complete" when both are empty.
     val failedModules: List<String> = emptyList(),
     val skippedModules: List<String> = emptyList(),
+    // Artifacts the free-space reserve cut short; in the archive and the manifest as stored.
+    val truncatedArtifacts: List<String> = emptyList(),
     // Why each failed module failed (exception message).
     val moduleErrors: Map<String, String> = emptyMap(),
     val device: DeviceInfo? = null,
@@ -73,6 +75,7 @@ data class AcquisitionIndex(
         adbHostPublicKey?.let { root.put("adb_host_public_key", it) }
         if (failedModules.isNotEmpty()) root.put("failed_modules", JSONArray(failedModules))
         if (skippedModules.isNotEmpty()) root.put("skipped_modules", JSONArray(skippedModules))
+        if (truncatedArtifacts.isNotEmpty()) root.put("truncated_artifacts", JSONArray(truncatedArtifacts))
         if (moduleErrors.isNotEmpty()) root.put("module_errors", JSONObject(moduleErrors))
         device?.let { root.put("device", it.toJsonObject()) }
         name?.let { root.put("name", it) }
@@ -127,6 +130,7 @@ data class AcquisitionIndex(
                 adbHostPublicKey = root.optString("adb_host_public_key").ifBlank { null },
                 failedModules = root.optJSONArray("failed_modules").toStringList(),
                 skippedModules = root.optJSONArray("skipped_modules").toStringList(),
+                truncatedArtifacts = root.optJSONArray("truncated_artifacts").toStringList(),
                 moduleErrors = root.optJSONObject("module_errors")?.let { o ->
                     o.keys().asSequence().associateWith { o.optString(it) }
                 } ?: emptyMap(),

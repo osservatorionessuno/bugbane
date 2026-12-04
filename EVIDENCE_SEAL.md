@@ -9,7 +9,7 @@ export format and the verification procedure.
 | term | definition |
 |---|---|
 | archive | `acquisition.age`: an age v1 file whose plaintext is a ZIP. Written once, never modified. |
-| data object | A ZIP entry covered by the commitment: every artifact listed in `hashes.csv` (including `command.log`), `hashes.csv` itself and `acquisition.json`. Entries not listed in `hashes.csv` (artifacts truncated by the free-space guard) are not data objects. |
+| data object | A ZIP entry covered by the commitment: every artifact listed in `hashes.csv` (including `command.log`), `hashes.csv` itself and `acquisition.json`. An artifact the free-space guard cut short is listed with the digest of the bytes stored and named in `acquisition.json` under `truncated_artifacts`, so nothing in the archive is outside the commitment. |
 | digest | SHA-256 of a data object's bytes. For artifacts, the value listed in `hashes.csv`. |
 | commitment | The RFC 4998 root over the data objects taken as one data group: `SHA-256(d₁ ‖ d₂ ‖ … ‖ dₙ)` with the digests sorted as byte strings; for `n = 1` the single digest. Stored as hex in `evidence/ers-root.sha256`. |
 | proof | A statement, issued by a third party, that the commitment existed at or before a time. |
