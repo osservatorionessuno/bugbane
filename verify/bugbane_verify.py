@@ -94,6 +94,15 @@ def check_artifacts(z, names, report):
         else:
             mismatch += 1
     detail = "%d artifacts match" % ok + (", %d missing" % missing if missing else "") + (", %d MISMATCH" % mismatch if mismatch else "")
+    truncated = []
+    if "acquisition.json" in names:
+        try:
+            truncated = json.loads(z.read("acquisition.json")).get("truncated_artifacts") or []
+        except ValueError:
+            pass
+    if truncated:
+        # Cut short by the phone's free-space reserve; listed and covered as stored, so not an integrity failure.
+        detail += ", %d truncated by the phone (as stored, named in acquisition.json)" % len(truncated)
     (report.fail if (missing or mismatch) else report.ok)("artifacts vs hashes.csv", detail)
     objects["hashes.csv"] = hashlib.sha256(manifest).hexdigest()
     if "acquisition.json" in names:
