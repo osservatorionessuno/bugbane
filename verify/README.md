@@ -5,8 +5,8 @@ network: the artifacts against the manifest, and every timestamp proof against t
 manifest digest it attests.
 
 ```sh
-pip install -r requirements.txt            # pyrage, asn1crypto (+ optional certifi, opentimestamps-client)
-python3 bugbane_verify.py acquisition-XXXX.zip.age --trusted-list TSL-BE.xml --trusted-list TSL-ES.xml
+pip install -r requirements.txt            # pyrage, asn1crypto (+ optional certifi, opentimestamps-client, signxml)
+python3 bugbane_verify.py acquisition-XXXX.zip.age --lotl eu-lotl.xml --trusted-list tsl-be.xml --trusted-list TSL.xml
 # asks for the passphrase without echo; --passphrase "..." passes it on the command line instead, for scripts
 ```
 
@@ -14,7 +14,8 @@ What is checked and what each line means:
 
 | line | meaning |
 |---|---|
-| `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches |
+| `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches; artifacts the phone's free-space reserve cut short are listed as stored and counted, with their names in `acquisition.json` |
+| `list of lists`, `trusted list <file>` | with `signxml` installed: each trusted list's XML signature verifies with the certificate it embeds; with `--lotl`, that certificate is one the EU list of lists names for the territory, and the list of lists is itself signed by a certificate published in the Official Journal (`fixtures/lotl-signers.pem`). A list that fails is not used for the eidas check |
 | `commitment` | `META-INF/evidence/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest and the index); this is the value every proof commits to |
 | `container` | the export is an ETSI ASiC-E container, `mimetype` first |
 | `ASiCEvidenceRecordManifest00N.xml` | the manifest's data objects and digests match the archive and its evidence record is present; validate the record itself with BouncyCastle's `ERSEvidenceRecord` or EU DSS |
@@ -27,7 +28,10 @@ What is checked and what each line means:
 Trusted lists are the official EU source for qualified status: the list of lists is at
 https://ec.europa.eu/tools/lotl/eu-lotl.xml and points at each national list (Belgium:
 https://tsl.belgium.be/tsl-be.xml, Spain: https://tsl.digital.gob.es/TSL.xml). Download the
-ones for the signers in the export and pass them with `--trusted-list`.
+list of lists and the ones for the signers in the export, and pass them with `--lotl` and
+`--trusted-list`. The list of lists' signing certificates are pinned in
+`fixtures/lotl-signers.pem`; compare them with the Official Journal notice before relying on
+a verdict, and refresh the file when the EU rotates them.
 
 To complete a pending Bitcoin proof once a few hours have passed:
 
