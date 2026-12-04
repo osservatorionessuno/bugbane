@@ -31,6 +31,13 @@ appId: org.osservatorionessuno.bugbane
 - takeScreenshot: screenshots/a01-role
 - tapOn: "${s_slideshow_role_analyst_button}"
 # Choosing analyst swaps the launcher alias and restarts the app in a new task.
+# Analysts then pick their proof kinds; on an emulator every switch starts off, so
+# Continue keeps the run free of timestamp requests.
+- extendedWaitUntil:
+    visible: "${s_slideshow_seal_title}"
+    timeout: 60000
+- takeScreenshot: screenshots/a01b-evidence-seal
+- tapOn: "${s_slideshow_button_continue}"
 - extendedWaitUntil:
     visible: "${s_slideshow_protection_title}"
     timeout: 60000
