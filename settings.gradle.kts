@@ -9,8 +9,8 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        // No gradlePluginPortal(): it serves different bytes for some plugin markers than Central.
         mavenCentral()
-        gradlePluginPortal()
     }
 }
 dependencyResolutionManagement {
