@@ -11,6 +11,7 @@ import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import org.osservatorionessuno.bugbane.BuildConfig
+import org.osservatorionessuno.bugbane.ios.IosDevice
 import org.osservatorionessuno.cadb.AdbConnectionManager
 import org.osservatorionessuno.qf.modules.Env
 import org.osservatorionessuno.qf.modules.Dumpsys
@@ -27,6 +28,7 @@ import org.osservatorionessuno.qf.modules.Mounts
 import org.osservatorionessuno.qf.modules.Packages
 import org.osservatorionessuno.qf.modules.RootBinaries
 import org.osservatorionessuno.qf.modules.Temp
+import org.osservatorionessuno.qf.modules.Sysdiagnose
 import org.osservatorionessuno.cadb.AdbShell
 import org.osservatorionessuno.qf.storage.AcquisitionIndex
 import org.osservatorionessuno.qf.storage.AcquisitionTransport
@@ -107,6 +109,8 @@ class AcquisitionRunner(
         )
 
         val MODULE_NAMES: List<String> = DEFAULT_MODULES.map { it.name }
+        /** An iPhone target runs these instead. */
+        val IOS_MODULE_NAMES: List<String> = listOf("sysdiagnose")
 
         // Verified boot, bootloader lock and patch levels.
         private val BOOT_STATE_PROPS = listOf(
@@ -144,6 +148,7 @@ class AcquisitionRunner(
      * @param context Application context.
      * @param manager Active ADB connection manager.
      * @param baseOutputDir Directory where the acquisition folder will be created.
+     * @param ios An iPhone target: [manager] is then unused and the iOS modules run.
      * @return The directory containing the acquisition results.
      */
     @Throws(IOException::class)
@@ -155,7 +160,10 @@ class AcquisitionRunner(
         transport: AcquisitionTransport? = null,
         knownDevice: DeviceInfo? = null,
         copyAllApks: Boolean = false,
+        ios: IosDevice? = null,
     ): File {
+        val modules = if (ios != null) listOf<Module>(Sysdiagnose(ios)) else modules
+        val connected = { if (ios != null) ios.connected else manager.isConnected }
         if (!baseOutputDir.exists() && !baseOutputDir.mkdirs()) {
             throw IOException("Unable to create base output directory: $baseOutputDir")
         }
@@ -181,7 +189,7 @@ class AcquisitionRunner(
         log.info("Running on: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}, patch ${Build.VERSION.SECURITY_PATCH})")
         transport?.let { log.info("Transport: ${it.type}" + (it.hotspotSsid?.let { ssid -> ", hotspot $ssid" } ?: "")) }
         log.info("Free space for the acquisition: ${availableAcquisitionBytes(acquisitionDir)} bytes, ${ACQUISITION_FREE_SPACE_RESERVE_BYTES} kept in reserve for finalizing")
-        log.info("Shell commands are sent as: ${AdbShell.wrap("<command>", "<end marker>")}")
+        if (ios == null) log.info("Shell commands are sent as: ${AdbShell.wrap("<command>", "<end marker>")}")
 
         var cancelled = false
         // The dir once the index is written; null on setup failure so the UI never
@@ -197,44 +205,60 @@ class AcquisitionRunner(
                 .also { log.info("Keeping the target awake with KEYCODE_WAKEUP every 10 s for the whole run") }
         }.onFailure { log.warning("Could not start keeping the target awake: ${it.describe()}") }.getOrNull() else null
         try {
-            val shell = AdbShell(manager)
-            val cpu = shell.execFirstLine("getprop ro.product.cpu.abi")
-            var tmpDir = "/data/local/tmp/"
-            var sdCard = "/sdcard/"
-            shell.execForEachLine("env") { line ->
-                val trimmed = line.trim()
-                when {
-                    trimmed.startsWith("TMPDIR=") -> tmpDir = trimmed.removePrefix("TMPDIR=")
-                    trimmed.startsWith("EXTERNAL_STORAGE=") -> sdCard = trimmed.removePrefix("EXTERNAL_STORAGE=")
-                }
-            }
-            if (!tmpDir.endsWith('/')) tmpDir += '/'
-            if (!sdCard.endsWith('/')) sdCard += '/'
-            runCatching { shell.execFirstLine("date +%Y-%m-%dT%H:%M:%S%z") }
-                .onSuccess { log.info("Device clock: $it (this phone: ${OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS)})") }
-            if (knownDevice != null) log.info("Device details collected when it connected")
-            val device = knownDevice ?: DeviceInfo.collect(shell)
-            // Identifies the acquired phone; missing values are logged as such rather than dropped.
-            val fingerprint = runCatching { shell.execFirstLine("getprop ro.build.fingerprint") }.getOrDefault("")
-            val bootId = runCatching { shell.execFirstLine("cat /proc/sys/kernel/random/boot_id") }.getOrDefault("")
             fun id(value: String?) = value?.ifBlank { null } ?: "unavailable"
             fun ids(values: List<String>) = values.joinToString(" ").ifBlank { "unavailable" }
-            log.info(
-                "Acquired device: ${id(device.label)}, Android ${id(device.androidVersion)} (SDK ${id(device.sdk)}, patch ${id(device.securityPatch)})" +
-                    ", serial ${id(device.serial)}, Android ID ${id(device.androidId)}, IMEI ${ids(device.imei)}" +
-                    ", IMSI ${ids(device.imsi)}, ICCID ${ids(device.iccid)}, build ${id(fingerprint)}, boot ID ${id(bootId)}"
-            )
-            log.info("CPU: $cpu, TMPDIR: $tmpDir, EXTERNAL_STORAGE: $sdCard")
-            runCatching {
-                val state = mutableListOf<String>()
-                val props = BOOT_STATE_PROPS.joinToString(" ")
-                shell.execForEachLine("for p in $props; do echo \"\$p=\$(getprop \$p)\"; done") { line ->
-                    val trimmed = line.trim()
-                    if (trimmed.contains('=')) state += if (trimmed.endsWith('=')) "${trimmed}unset" else trimmed
+            var cpu = "arm64"
+            var tmpDir = ""
+            var sdCard = ""
+            val device: DeviceInfo
+            if (ios != null) {
+                device = ios.info
+                cpu = ios.values["CPUArchitecture"] as? String ?: cpu
+                (ios.values["TimeIntervalSince1970"] as? Double)?.let {
+                    log.info("Device clock: ${Instant.ofEpochSecond(it.toLong())} (this phone: ${Instant.now().truncatedTo(ChronoUnit.SECONDS)})")
                 }
-                // getprop values can be spoofed on a compromised device; only key attestation proves them.
-                log.info("Boot state as reported by the device (not attested): ${state.joinToString(", ")}")
-            }.onFailure { log.warning("Boot state unavailable: ${it.describe()}") }
+                log.info(
+                    "Acquired device: ${id(device.label)}, iOS ${id(device.iosVersion)} (build ${id(ios.values["BuildVersion"] as? String)})" +
+                        ", serial ${id(device.serial)}, UDID ${id(ios.values["UniqueDeviceID"] as? String)}, IMEI ${ids(device.imei)}"
+                )
+            } else {
+                val shell = AdbShell(manager)
+                cpu = shell.execFirstLine("getprop ro.product.cpu.abi")
+                tmpDir = "/data/local/tmp/"
+                sdCard = "/sdcard/"
+                shell.execForEachLine("env") { line ->
+                    val trimmed = line.trim()
+                    when {
+                        trimmed.startsWith("TMPDIR=") -> tmpDir = trimmed.removePrefix("TMPDIR=")
+                        trimmed.startsWith("EXTERNAL_STORAGE=") -> sdCard = trimmed.removePrefix("EXTERNAL_STORAGE=")
+                    }
+                }
+                if (!tmpDir.endsWith('/')) tmpDir += '/'
+                if (!sdCard.endsWith('/')) sdCard += '/'
+                runCatching { shell.execFirstLine("date +%Y-%m-%dT%H:%M:%S%z") }
+                    .onSuccess { log.info("Device clock: $it (this phone: ${OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS)})") }
+                if (knownDevice != null) log.info("Device details collected when it connected")
+                device = knownDevice ?: DeviceInfo.collect(shell)
+                // Identifies the acquired phone; missing values are logged as such rather than dropped.
+                val fingerprint = runCatching { shell.execFirstLine("getprop ro.build.fingerprint") }.getOrDefault("")
+                val bootId = runCatching { shell.execFirstLine("cat /proc/sys/kernel/random/boot_id") }.getOrDefault("")
+                log.info(
+                    "Acquired device: ${id(device.label)}, Android ${id(device.androidVersion)} (SDK ${id(device.sdk)}, patch ${id(device.securityPatch)})" +
+                        ", serial ${id(device.serial)}, Android ID ${id(device.androidId)}, IMEI ${ids(device.imei)}" +
+                        ", IMSI ${ids(device.imsi)}, ICCID ${ids(device.iccid)}, build ${id(fingerprint)}, boot ID ${id(bootId)}"
+                )
+                log.info("CPU: $cpu, TMPDIR: $tmpDir, EXTERNAL_STORAGE: $sdCard")
+                runCatching {
+                    val state = mutableListOf<String>()
+                    val props = BOOT_STATE_PROPS.joinToString(" ")
+                    shell.execForEachLine("for p in $props; do echo \"\$p=\$(getprop \$p)\"; done") { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.contains('=')) state += if (trimmed.endsWith('=')) "${trimmed}unset" else trimmed
+                    }
+                    // getprop values can be spoofed on a compromised device; only key attestation proves them.
+                    log.info("Boot state as reported by the device (not attested): ${state.joinToString(", ")}")
+                }.onFailure { log.warning("Boot state unavailable: ${it.describe()}") }
+            }
 
             val total = modules.size
             var completedCount = 0
@@ -242,7 +266,7 @@ class AcquisitionRunner(
             val skippedModules = mutableListOf<String>()
             val moduleErrors = mutableMapOf<String, String>()
 
-            val adbHostKey = runCatching { manager.hostPublicKey() }
+            val adbHostKey = if (ios != null) null else runCatching { manager.hostPublicKey() }
                 .onFailure {
                     log.warning("Could not encode the ADB host public key: ${it.describe()}")
                     Log.w(TAG, "Could not encode host adb public key", it)
@@ -305,6 +329,11 @@ class AcquisitionRunner(
                         log.error("Failed to write adb_host_key.pub: ${it.describe()}")
                         Log.w(TAG, "Failed to write adb_host_key.pub", it)
                     }
+                }
+                // What ideviceinfo -x prints: every lockdown value of the iPhone.
+                ios?.let { target ->
+                    runCatching { writer.useArtifact("ideviceinfo.plist") { it.write(target.valuesPlist()) } }
+                        .onFailure { log.error("Failed to write ideviceinfo.plist: ${it.describe()}") }
                 }
 
                 for ((index, module) in modules.withIndex()) {
@@ -390,7 +419,7 @@ class AcquisitionRunner(
                     // that died under a module leaves it "successful" with partial output. The
                     // connection state, not the module's outcome, is authoritative: mark it and
                     // every remaining module failed instead of running them against nothing.
-                    if (!manager.isConnected) {
+                    if (!connected()) {
                         val why = "device disconnected"
                         success = false
                         moduleErrors[module.name] = why
@@ -406,7 +435,7 @@ class AcquisitionRunner(
                     else log.info("Module ${module.name} completed in ${AcquisitionLog.elapsed(moduleStarted)}, $moduleBytes bytes received from the device")
                     completedCount++
                     listener?.onModuleComplete(module.name, completedCount, total, success)
-                    if (!manager.isConnected) break
+                    if (!connected()) break
                 }
 
                 currentModule = "acquisition metadata"

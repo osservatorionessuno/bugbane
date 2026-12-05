@@ -18,6 +18,10 @@ appId: org.osservatorionessuno.bugbane
     text: "${s_home_scan_device_button}"
     index: 1
 - extendedWaitUntil:
+    visible: "${s_remote_platform_title}"
+    timeout: 15000
+- tapOn: "${s_remote_platform_android_button}"
+- extendedWaitUntil:
     visible: "${s_remote_transport_title}"
     timeout: 15000
 - takeScreenshot: screenshots/a03b-transport

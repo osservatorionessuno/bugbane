@@ -3,6 +3,7 @@ package org.osservatorionessuno.cadb
 import android.content.Context
 import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Log
 import androidx.annotation.WorkerThread
@@ -15,6 +16,7 @@ import io.github.muntashirakon.adb.LocalServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.osservatorionessuno.bugbane.ios.IosDevice
 import org.osservatorionessuno.qf.AcquisitionRunner
 import org.osservatorionessuno.qf.DeviceInfo
 import org.osservatorionessuno.qf.storage.AcquisitionTransport
@@ -225,7 +227,13 @@ class AdbManager(applicationContext: Context) {
     /** Identity of the connected remote device, probed right after connecting. */
     val remoteDevice: StateFlow<DeviceInfo?> = _remoteDevice.asStateFlow()
 
+    /** Analyst mode, iPhone target: set while one is connected; the acquisition then runs over it, not ADB. */
+    @Volatile
+    var iosDevice: IosDevice? = null
+        private set
+
     fun disconnect() {
+        iosDevice?.let { runCatching { it.close() }; iosDevice = null }
         runCatching { adbConnectionManager.disconnect() }
             .onFailure { Log.w(TAG, "disconnect: ${it.message}") }
         _remoteDevice.value = null
@@ -256,6 +264,23 @@ class AdbManager(applicationContext: Context) {
             throw t
         } finally {
             adbConnectionManager.setTimeout(Long.MAX_VALUE, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** USB permission already granted; [onTrustPending] is called while the iPhone waits for its owner to tap Trust. */
+    @WorkerThread
+    fun connectIos(usbManager: UsbManager, device: UsbDevice, onTrustPending: () -> Unit) {
+        disconnect()
+        _adbState.value = AdbState.Connecting
+        try {
+            val ios = IosDevice.connect(usbManager, device, onTrustPending)
+            iosDevice = ios
+            transport = AcquisitionTransport(AcquisitionTransport.USB)
+            _remoteDevice.value = ios.info
+            _adbState.value = AdbState.ConnectedIdle
+        } catch (t: Throwable) {
+            _adbState.value = AdbState.ErrorConnect
+            throw t
         }
     }
 
@@ -353,7 +378,7 @@ class AdbManager(applicationContext: Context) {
             Log.d(TAG, "QuickForensics already running")
             commandOutput.postValue("QuickForensics is still running")
             return
-        } else if (!adbConnectionManager.isConnected) {
+        } else if (iosDevice == null && !adbConnectionManager.isConnected) {
             Log.i(TAG, "Need to reconnect first")
             _adbState.value = AdbState.Ready
             return
@@ -363,7 +388,7 @@ class AdbManager(applicationContext: Context) {
         qfFuture = executor.submit(Runnable {
             try {
                 val out = AcquisitionRunner()
-                    .run(this.appContext!!, adbConnectionManager, baseDir, listener, transport, _remoteDevice.value, copyAllApks)
+                    .run(this.appContext!!, adbConnectionManager, baseDir, listener, transport, _remoteDevice.value, copyAllApks, iosDevice)
                 if (qfCancelled.get()) {
                     commandOutput.postValue("QuickForensics cancelled")
                     _adbState.value = AdbState.ConnectedIdle

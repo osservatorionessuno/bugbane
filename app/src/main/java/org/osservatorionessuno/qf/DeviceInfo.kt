@@ -19,7 +19,11 @@ data class DeviceInfo(
     val imei: List<String> = emptyList(),
     val imsi: List<String> = emptyList(),
     val iccid: List<String> = emptyList(),
+    /** Set for an iPhone (its iOS version); the Android fields are then null. */
+    val iosVersion: String? = null,
 ) {
+    val isIos: Boolean get() = iosVersion != null
+
     val label: String?
         get() {
             val m = manufacturer?.takeIf { model?.startsWith(it, ignoreCase = true) != true }
@@ -29,7 +33,7 @@ data class DeviceInfo(
     val summary: String
         get() = listOfNotNull(
             label,
-            androidVersion?.let { "Android $it" },
+            androidVersion?.let { "Android $it" } ?: iosVersion?.let { "iOS $it" },
             imei.firstOrNull()?.let { "IMEI $it" },
         ).joinToString(" · ")
 
@@ -44,6 +48,7 @@ data class DeviceInfo(
         if (imei.isNotEmpty()) put("imei", JSONArray(imei))
         if (imsi.isNotEmpty()) put("imsi", JSONArray(imsi))
         if (iccid.isNotEmpty()) put("iccid", JSONArray(iccid))
+        putOpt("ios_version", iosVersion)
     }
 
     companion object {
@@ -60,6 +65,7 @@ data class DeviceInfo(
             imei = o.optJSONArray("imei").toStringList(),
             imsi = o.optJSONArray("imsi").toStringList(),
             iccid = o.optJSONArray("iccid").toStringList(),
+            iosVersion = o.optString("ios_version").ifBlank { null },
         )
 
         private fun JSONArray?.toStringList(): List<String> =

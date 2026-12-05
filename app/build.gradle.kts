@@ -176,6 +176,9 @@ dependencies {
     implementation(libs.zxing.core)
     // X.509 certificate generation for ADB pairing (BouncyCastle)
     implementation(libs.bouncycastle.pkix)
+    // libidevice (iPhone acquisition over USB); it declares the jdk18on BouncyCastle line, the app ships jdk15to18
+    implementation(libs.libidevice) { exclude(group = "org.bouncycastle") }
+    implementation(libs.bouncycastle.tls)
 
     // Streaming encrypted+compressed acquisition archive (age + ZIP) engine.
     implementation(project(":crypto"))

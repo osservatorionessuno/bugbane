@@ -17,6 +17,7 @@ kage                  = "0.3.0"
 json                  = "20250517"
 accompanist-permissions = "0.37.3"
 libmvt                = "0.4.5"
+libidevice            = "0.1.0"
 zxing                 = "3.5.3"
 gson                  = "2.11.0" # same as libmvt's transitive gson
 libohttp              = "1.1.0"
@@ -51,6 +52,7 @@ compose-material-icons-extended   = { group = "androidx.compose.material",   nam
 google-accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version.ref = "accompanist-permissions" }
 libadb-android                    = { group = "com.github.osservatorionessuno", name = "libadb-android-bc", version.ref = "libadb" }
 bouncycastle-pkix                 = { group = "org.bouncycastle",             name = "bcpkix-jdk15to18",       version.ref = "bouncycastle" }
+bouncycastle-tls                  = { group = "org.bouncycastle",             name = "bctls-jdk15to18",        version.ref = "bouncycastle" }
 junit-jupiter-api                 = { group = "org.junit.jupiter",            name = "junit-jupiter-api",      version.ref = "junitJupiter" }
 junit-jupiter-engine              = { group = "org.junit.jupiter",            name = "junit-jupiter-engine",   version.ref = "junitJupiter" }
 lint-api                          = { group = "com.android.tools.lint",       name = "lint-api",               version.ref = "lint" }
@@ -59,6 +61,7 @@ androidx-work-runtime-ktx         = { group = "androidx.work",              name
 kage                              = { group = "com.github.android-password-store", name = "kage", version.ref = "kage" }
 org-json                          = { group = "org.json",                     name = "json",                   version.ref = "json" }
 libmvt                            = { group = "com.github.osservatorionessuno", name = "libmvt", version.ref = "libmvt" }
+libidevice                        = { group = "com.github.osservatorionessuno", name = "libidevice", version.ref = "libidevice" }
 zxing-core                        = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 gson                              = { group = "com.google.code.gson",           name = "gson",                   version.ref = "gson" }
 libohttp                          = { group = "com.github.osservatorionessuno", name = "libohttp",         version.ref = "libohttp" }

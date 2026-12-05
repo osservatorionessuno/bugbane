@@ -36,6 +36,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
@@ -91,7 +94,7 @@ class RemoteScanActivity : ComponentActivity() {
                 // The home screen shows the connected device and starts the acquisition.
                 LaunchedEffect(step) { if (step == Step.Connected) finish() }
                 // Swallow back during the success beat so it doesn't dismiss the wizard.
-                BackHandler(enabled = step != Step.Transport) {
+                BackHandler(enabled = step != Step.Platform) {
                     if (step !is Step.QrSuccess) viewModel.back()
                 }
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -126,6 +129,27 @@ class RemoteScanActivity : ComponentActivity() {
 @Composable
 private fun RemoteScanStep(step: Step, viewModel: RemoteScanViewModel) {
     when (step) {
+        Step.Platform -> SlideshowPageContent(
+            page = SlideshowPageData(
+                title = stringResource(R.string.remote_platform_title),
+                description = stringResource(R.string.remote_platform_description),
+                icon = Icons.Filled.Smartphone,
+            ),
+            middle = {
+                TransportButton(R.string.remote_platform_android_button) { viewModel.chooseAndroid() }
+                TransportButton(R.string.remote_platform_ios_button, enabled = viewModel.usbHostSupported) { viewModel.chooseIos() }
+                if (!viewModel.usbHostSupported) {
+                    Text(
+                        text = stringResource(R.string.remote_transport_usb_unsupported),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+        )
+
         Step.Transport -> SlideshowPageContent(
             page = SlideshowPageData(
                 title = stringResource(R.string.remote_transport_title),
@@ -152,15 +176,16 @@ private fun RemoteScanStep(step: Step, viewModel: RemoteScanViewModel) {
 
         is Step.UsbWaiting -> {
             val (title, description) = when (step.role) {
-                UsbRole.NONE -> R.string.remote_usb_cable_title to R.string.remote_usb_cable_description
+                UsbRole.NONE -> R.string.remote_usb_cable_title to (if (step.ios) R.string.remote_ios_cable_description else R.string.remote_usb_cable_description)
                 UsbRole.DEVICE -> R.string.remote_usb_role_title to R.string.remote_usb_role_description
-                UsbRole.HOST -> R.string.remote_usb_debugging_title to R.string.remote_usb_debugging_description
+                UsbRole.HOST -> if (step.ios) R.string.remote_ios_waiting_title to R.string.remote_ios_waiting_description
+                    else R.string.remote_usb_debugging_title to R.string.remote_usb_debugging_description
             }
             SlideshowPageContent(
                 page = SlideshowPageData(
                     title = stringResource(title),
                     description = stringResource(description),
-                    icon = if (step.role == UsbRole.NONE) Icons.Filled.Cable else Icons.Filled.Usb,
+                    icon = if (step.role == UsbRole.NONE) Icons.Filled.Cable else if (step.ios) Icons.Filled.PhoneIphone else Icons.Filled.Usb,
                 ),
                 middle = { Waiting(stringResource(R.string.remote_usb_waiting)) },
             )
@@ -168,9 +193,24 @@ private fun RemoteScanStep(step: Step, viewModel: RemoteScanViewModel) {
 
         is Step.Connecting -> SlideshowPageContent(
             page = SlideshowPageData(
-                title = stringResource(if (step.usb) R.string.remote_usb_allow_title else R.string.remote_connecting_title),
-                description = stringResource(if (step.usb) R.string.remote_usb_allow_description else R.string.remote_connecting_description),
-                icon = if (step.usb) Icons.Filled.Usb else Icons.Filled.Wifi,
+                title = stringResource(if (step.usb && !step.ios) R.string.remote_usb_allow_title else R.string.remote_connecting_title),
+                description = stringResource(
+                    when {
+                        step.ios -> R.string.remote_ios_connecting_description
+                        step.usb -> R.string.remote_usb_allow_description
+                        else -> R.string.remote_connecting_description
+                    }
+                ),
+                icon = if (step.ios) Icons.Filled.PhoneIphone else if (step.usb) Icons.Filled.Usb else Icons.Filled.Wifi,
+            ),
+            middle = { Waiting(null) },
+        )
+
+        Step.Trust -> SlideshowPageContent(
+            page = SlideshowPageData(
+                title = stringResource(R.string.remote_ios_trust_title),
+                description = stringResource(R.string.remote_ios_trust_description),
+                icon = Icons.Filled.Lock,
             ),
             middle = { Waiting(null) },
         )

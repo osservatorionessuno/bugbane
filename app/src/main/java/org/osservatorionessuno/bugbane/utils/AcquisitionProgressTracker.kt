@@ -99,9 +99,11 @@ object AcquisitionProgressTracker {
 
     fun start(context: Context, adbManager: AdbManager, baseDir: File, copyAllApks: Boolean = false) {
         val appContext = context.applicationContext
-        _modules.value = AcquisitionRunner.MODULE_NAMES.map { ModuleProgress(it) }
+        val ios = adbManager.iosDevice != null
+        val names = if (ios) AcquisitionRunner.IOS_MODULE_NAMES else AcquisitionRunner.MODULE_NAMES
+        _modules.value = names.map { ModuleProgress(it) }
         _completedModules.value = 0
-        _totalModules.value = AcquisitionRunner.MODULE_NAMES.size
+        _totalModules.value = names.size
         _pendingAcquisition.value = null
         _failedModules.value = null
         _skippedForSpace.value = null
@@ -177,8 +179,9 @@ object AcquisitionProgressTracker {
                     skipped.isNotEmpty() -> _skippedForSpace.value = skipped
                     else -> _pendingAcquisition.value = output
                 }
-                _showDisableReminder.value = true
-                autoAnalyze(appContext, output, failed, skipped)
+                _showDisableReminder.value = !ios
+                // libmvt analyzes Android acquisitions only.
+                autoAnalyze(appContext, output, failed, skipped, analyze = !ios)
             }
         })
     }
@@ -203,11 +206,12 @@ object AcquisitionProgressTracker {
         acquisitionDir: File,
         failed: List<String>,
         skipped: List<String>,
+        analyze: Boolean,
     ) {
-        _analyzing.value = acquisitionDir
+        if (analyze) _analyzing.value = acquisitionDir
         analysisScope.launch {
             var analyzed = false
-            try {
+            if (analyze) try {
                 // The file key was cached while writing, so the first analysis
                 // decrypts without any biometric/passphrase prompt.
                 analyzed = AcquisitionScanner.scanFromSessionCache(context, acquisitionDir) != null

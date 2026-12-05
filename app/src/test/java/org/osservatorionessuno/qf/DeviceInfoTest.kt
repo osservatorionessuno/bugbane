@@ -54,6 +54,18 @@ class DeviceInfoTest {
         assertEquals("Xiaomi 13", DeviceInfo(manufacturer = "Xiaomi", model = "Xiaomi 13").label)
         assertNull(DeviceInfo().label)
     }
+
+    @Test
+    fun iphoneRoundTrips() {
+        val iphone = DeviceInfo(manufacturer = "Apple", model = "iPhone14,2", serial = "F2LXK", iosVersion = "17.5.1")
+        assertTrue(iphone.isIos)
+        assertEquals("Apple iPhone14,2 · iOS 17.5.1", iphone.summary)
+        val back = DeviceInfo.fromJsonObject(JSONObject(iphone.toJsonObject().toString()))
+        assertEquals(iphone, back)
+        assertNull(back.androidVersion)
+        // Android indexes, old and new, carry no iOS version.
+        assertFalse(DeviceInfo.fromJsonObject(JSONObject("""{"model":"Pixel 8a","android_version":"15"}""")).isIos)
+    }
 }
 
 class AcquisitionTransportTest {

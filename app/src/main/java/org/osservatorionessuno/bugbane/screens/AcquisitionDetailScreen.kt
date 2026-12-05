@@ -337,7 +337,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
                         text = stringResource(org.osservatorionessuno.bugbane.R.string.acquisition_details_size, Utils.formatBytes(size)),
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                     )
-                    Button(
+                    if (index?.device?.isIos != true) Button(
                         onClick = { startAnalysis() },
                         enabled = processing == ProcessingState.OFF,
                         modifier = Modifier.fillMaxWidth()
@@ -419,7 +419,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
                     text = stringResource(org.osservatorionessuno.bugbane.R.string.acquisition_details_size, Utils.formatBytes(size)),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                 )
-                Button(
+                if (index?.device?.isIos != true) Button(
                     onClick = { startAnalysis() },
                     enabled = processing == ProcessingState.OFF,
                     modifier = Modifier.fillMaxWidth()

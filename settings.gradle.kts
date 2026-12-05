@@ -71,3 +71,23 @@ if (useLocalLibadb) {
         throw GradleException("Cannot build the production flavor with libadbLocal=true. Unset libadbLocal for a production build.")
     }
 }
+
+// Same for libidevice (../libidevice), the iPhone client.
+val useLocalLibidevice = providers.gradleProperty("libideviceLocal")
+    .orElse("false")
+    .get()
+    .toBoolean()
+
+if (useLocalLibidevice) {
+    gradle.startParameter.dependencyVerificationMode = DependencyVerificationMode.OFF
+    includeBuild("../libidevice") {
+        dependencySubstitution {
+            substitute(module("com.github.osservatorionessuno:libidevice"))
+                .using(project(":"))
+        }
+    }
+    println("using local libidevice, dependency verification is off")
+    if (gradle.startParameter.taskNames.any { "Production" in it }) {
+        throw GradleException("Cannot build the production flavor with libideviceLocal=true. Unset libideviceLocal for a production build.")
+    }
+}

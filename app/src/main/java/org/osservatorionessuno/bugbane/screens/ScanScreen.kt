@@ -630,6 +630,7 @@ private fun ConnectedDeviceCard(
             )
             Text(stringResource(R.string.acquisition_details_transport, via), style = MaterialTheme.typography.bodyLarge)
             device.androidVersion?.let { Text(stringResource(R.string.remote_connected_android, it), style = MaterialTheme.typography.bodyLarge) }
+            device.iosVersion?.let { Text(stringResource(R.string.remote_connected_ios, it), style = MaterialTheme.typography.bodyLarge) }
             device.securityPatch?.let { Text(stringResource(R.string.remote_connected_patch, it), style = MaterialTheme.typography.bodyLarge) }
             device.serial?.let { Text(stringResource(R.string.remote_connected_serial, it), style = MaterialTheme.typography.bodyLarge) }
             device.imei.takeIf { it.isNotEmpty() }?.let {

@@ -85,6 +85,8 @@
     <string name="step_bugreport_generating">Waiting for Android to generate the bugreport, this can take a few minutes</string>
     <string name="step_bugreport_generating_percent">Android is generating the bugreport: %1$d%%</string>
     <string name="step_bugreport_copying">Copying the bugreport</string>
+    <string name="step_sysdiagnose_trigger">On the iPhone, hold both volume buttons and the side button together for about two seconds, until it vibrates briefly. Keep it connected: the report takes a few minutes</string>
+    <string name="step_sysdiagnose_generating">The iPhone is generating the sysdiagnose, this takes a few minutes</string>
     <string name="step_packages_listing">Listing installed apps</string>
     <string name="step_packages_paths">Locating app files</string>
     <string name="step_packages_apk">Checking %1$s (%2$d of %3$d)</string>
@@ -397,6 +399,17 @@
     <string name="scan_analyst_welcome_description">Have the device to scan at hand and a USB cable if possible, then press “Scan a device”.</string>
 
     <!-- Analyst scan wizard -->
+    <string name="remote_platform_title">What is being scanned?</string>
+    <string name="remote_platform_description">An Android device is reached over USB or Wi‑Fi. An iPhone is reached over USB only, and its acquisition is a sysdiagnose for now.</string>
+    <string name="remote_platform_android_button">An Android device</string>
+    <string name="remote_platform_ios_button">An iPhone</string>
+    <string name="remote_ios_cable_description">Connect the iPhone to this phone with a USB cable.</string>
+    <string name="remote_ios_waiting_title">Waiting for the iPhone</string>
+    <string name="remote_ios_waiting_description">The iPhone should appear in a moment. If it doesn\'t, try another cable: some only charge.</string>
+    <string name="remote_ios_connecting_description">Opening the connection to the iPhone.</string>
+    <string name="remote_ios_trust_title">Trust this phone</string>
+    <string name="remote_ios_trust_description">Unlock the iPhone, tap “Trust” on its screen and enter its passcode. The iPhone keeps trusting this phone until its trusted computers are reset (Settings › General › Transfer or Reset iPhone › Reset › Reset Location &amp; Privacy).</string>
+    <string name="remote_ios_connect_failed">Could not pair with the iPhone. Make sure it is unlocked and “Trust” was tapped, then retry.</string>
     <string name="remote_transport_title">How is the device connected?</string>
     <string name="remote_transport_description">A USB cable is faster and more reliable. Over Wi‑Fi, this phone shares a network with no internet access for the other device to join.</string>
     <string name="remote_transport_usb_button">Via USB</string>
@@ -438,6 +451,7 @@
     <string name="scan_copy_all_apks_desc">Larger and slower acquisition. Otherwise only the apps the analysis flags are copied.</string>
     <string name="remote_connected_unknown_device">Unknown device</string>
     <string name="remote_connected_android">Android %1$s</string>
+    <string name="remote_connected_ios">iOS %1$s</string>
     <string name="remote_connected_patch">Security patch: %1$s</string>
     <string name="remote_connected_serial">Serial: %1$s</string>
     <string name="remote_connected_imei">IMEI: %1$s</string>

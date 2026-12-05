@@ -15,6 +15,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.muntashirakon.adb.android.AdbUsb
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,9 +26,11 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.osservatorionessuno.bugbane.R
+import org.osservatorionessuno.bugbane.ios.IosUsb
 import org.osservatorionessuno.cadb.AdbManager
 import org.osservatorionessuno.cadb.AdbNetworkDiscovery
 import org.osservatorionessuno.cadb.AdbNetworkDiscovery.ServiceKind
@@ -42,16 +45,19 @@ private const val EXTRA_USB_CONNECTED = "connected"
 private const val EXTRA_USB_HOST_CONNECTED = "host_connected"
 
 /**
- * The analyst "scan a device" wizard: USB detection and permission, shared network,
+ * The analyst "scan a device" wizard: Android or iPhone, then USB detection and permission, shared network,
  * mDNS, pairing and connection. Ends in [Step.Connected] on the shared ADB manager.
  */
 class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
 
     sealed interface Step {
+        object Platform : Step
         object Transport : Step
-        /** Polling for the ADB interface; [role] drives the hint shown meanwhile. */
-        data class UsbWaiting(val role: UsbRole = UsbRole.NONE) : Step
-        data class Connecting(val usb: Boolean) : Step
+        /** Polling for the ADB (or, [ios], usbmux) interface; [role] drives the hint shown meanwhile. */
+        data class UsbWaiting(val role: UsbRole = UsbRole.NONE, val ios: Boolean = false) : Step
+        data class Connecting(val usb: Boolean, val ios: Boolean = false) : Step
+        /** The iPhone is locked or showing its Trust dialog. */
+        object Trust : Step
         object Hotspot : Step
         data class WifiPairing(val credentials: AdbQrCredentials) : Step
         /** Full-screen confirmation after one of the two QR codes is accepted. [index] is 1-based. */
@@ -67,7 +73,7 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
     private val adbManager: AdbManager = ViewModelFactory.get(app).adbManager
     private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
 
-    private val _step = MutableStateFlow<Step>(Step.Transport)
+    private val _step = MutableStateFlow<Step>(Step.Platform)
     val step: StateFlow<Step> = _step.asStateFlow()
 
     val usbHostSupported: Boolean =
@@ -85,6 +91,10 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { adbManager.disconnect() }
     }
 
+    fun chooseAndroid() {
+        _step.value = Step.Transport
+    }
+
     fun chooseUsb() {
         _step.value = Step.UsbWaiting()
         restart {
@@ -94,6 +104,18 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
                     ?: run { _step.value = Step.UsbWaiting(usbRole()); null }
             }
             if (usbManager!!.hasPermission(device)) connectUsb(device) else requestUsbPermission(device)
+        }
+    }
+
+    /** iPhones are reached over USB only: no transport choice. */
+    fun chooseIos() {
+        _step.value = Step.UsbWaiting(ios = true)
+        restart {
+            val device = pollFlow {
+                usbManager?.deviceList?.values?.firstOrNull(IosUsb::isAppleDevice)
+                    ?: run { _step.value = Step.UsbWaiting(usbRole(), ios = true); null }
+            }
+            if (usbManager!!.hasPermission(device)) connectIos(device) else requestUsbPermission(device)
         }
     }
 
@@ -123,15 +145,31 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private val usbPermissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (_step.value !is Step.UsbWaiting) return
+            val waiting = _step.value as? Step.UsbWaiting ?: return
             val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
             if (device == null || device.deviceName != requestedUsbDevice) return
             if (granted) {
-                restart { connectUsb(device) }
+                restart { if (waiting.ios) connectIos(device) else connectUsb(device) }
             } else {
-                _step.value = Step.Error(R.string.remote_usb_permission_denied, Step.UsbWaiting())
+                _step.value = Step.Error(R.string.remote_usb_permission_denied, Step.UsbWaiting(ios = waiting.ios))
             }
+        }
+    }
+
+    private suspend fun connectIos(device: UsbDevice) {
+        _step.value = Step.Connecting(usb = true, ios = true)
+        try {
+            // Interruptible: leaving the wizard mid-pairing closes the device instead of leaving a thread on it.
+            runInterruptible(Dispatchers.IO) {
+                adbManager.connectIos(usbManager!!, device) { _step.value = Step.Trust }
+            }
+            _step.value = Step.Connected
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.w(TAG, "iPhone connection failed", t)
+            _step.value = Step.Error(R.string.remote_ios_connect_failed, Step.UsbWaiting(ios = true))
         }
     }
 
@@ -210,19 +248,21 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retry(step: Step) {
         when (step) {
-            is Step.UsbWaiting -> chooseUsb()
+            is Step.UsbWaiting -> if (step.ios) chooseIos() else chooseUsb()
             else -> { stopWork(); _step.value = step }
         }
     }
 
     fun back() {
         stopWork()
-        _step.value = when (_step.value) {
-            is Step.UsbWaiting, Step.Hotspot -> Step.Transport
+        _step.value = when (val current = _step.value) {
+            is Step.UsbWaiting -> if (current.ios) Step.Platform else Step.Transport
+            is Step.Connecting -> if (current.ios) Step.Platform else Step.Transport
+            Step.Hotspot -> Step.Transport
             is Step.WifiPairing -> Step.Hotspot
-            else -> Step.Transport
+            else -> Step.Platform
         }
-        if (_step.value == Step.Transport) HotspotManager.stop()
+        if (_step.value == Step.Transport || _step.value == Step.Platform) HotspotManager.stop()
         if (_step.value == Step.Hotspot) watchJoin()
     }
 
