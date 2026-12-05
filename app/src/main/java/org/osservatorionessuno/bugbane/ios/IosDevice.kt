@@ -15,7 +15,8 @@ import java.util.UUID
 /** An iPhone paired over USB: the lockdown session the acquisition starts its services from. */
 class IosDevice private constructor(
     private val mux: UsbMux,
-    private val lockdown: LockdownClient,
+    /** The session the acquisition's services start from. */
+    val lockdown: LockdownClient,
     /** Everything lockdownd reports about the device (what `ideviceinfo` prints). */
     val values: Map<String, Any?>,
 ) : Closeable {
@@ -27,7 +28,13 @@ class IosDevice private constructor(
         iosVersion = values["ProductVersion"] as? String ?: "unknown",
     )
 
+    val udid: String? = values["UniqueDeviceID"] as? String
+
     val connected: Boolean get() = !mux.dead
+
+    /** Whether the owner set a backup password (encrypted backups). */
+    fun willEncrypt(): Boolean =
+        runCatching { lockdown.getValue("com.apple.mobile.backup", "WillEncrypt") as? Boolean }.getOrNull() ?: false
 
     fun valuesPlist(): ByteArray = Plist.toXml(values)
 

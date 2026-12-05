@@ -13,6 +13,7 @@ import java.util.UUID
 import org.osservatorionessuno.bugbane.BuildConfig
 import org.osservatorionessuno.bugbane.ios.IosDevice
 import org.osservatorionessuno.cadb.AdbConnectionManager
+import org.osservatorionessuno.qf.modules.Backup
 import org.osservatorionessuno.qf.modules.Env
 import org.osservatorionessuno.qf.modules.Dumpsys
 import org.osservatorionessuno.qf.modules.Files
@@ -110,7 +111,7 @@ class AcquisitionRunner(
 
         val MODULE_NAMES: List<String> = DEFAULT_MODULES.map { it.name }
         /** An iPhone target runs these instead. */
-        val IOS_MODULE_NAMES: List<String> = listOf("sysdiagnose")
+        val IOS_MODULE_NAMES: List<String> = listOf("sysdiagnose", "backup")
 
         // Verified boot, bootloader lock and patch levels.
         private val BOOT_STATE_PROPS = listOf(
@@ -162,7 +163,7 @@ class AcquisitionRunner(
         copyAllApks: Boolean = false,
         ios: IosDevice? = null,
     ): File {
-        val modules = if (ios != null) listOf<Module>(Sysdiagnose(ios)) else modules
+        val modules = if (ios != null) listOf<Module>(Sysdiagnose(ios), Backup(ios)) else modules
         val connected = { if (ios != null) ios.connected else manager.isConnected }
         if (!baseOutputDir.exists() && !baseOutputDir.mkdirs()) {
             throw IOException("Unable to create base output directory: $baseOutputDir")
