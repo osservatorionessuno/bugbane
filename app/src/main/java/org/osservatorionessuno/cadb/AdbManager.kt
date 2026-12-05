@@ -3,7 +3,6 @@ package org.osservatorionessuno.cadb
 import android.content.Context
 import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Log
 import androidx.annotation.WorkerThread
@@ -269,11 +268,11 @@ class AdbManager(applicationContext: Context) {
 
     /** USB permission already granted; [onTrustPending] is called while the iPhone waits for its owner to tap Trust. */
     @WorkerThread
-    fun connectIos(usbManager: UsbManager, device: UsbDevice, onTrustPending: () -> Unit) {
+    fun connectIos(device: UsbDevice, onTrustPending: () -> Unit) {
         disconnect()
         _adbState.value = AdbState.Connecting
         try {
-            val ios = IosDevice.connect(usbManager, device, onTrustPending)
+            val ios = IosDevice.connect(appContext!!, device, onTrustPending)
             iosDevice = ios
             transport = AcquisitionTransport(AcquisitionTransport.USB)
             _remoteDevice.value = ios.info

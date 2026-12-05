@@ -162,7 +162,7 @@ class RemoteScanViewModel(app: Application) : AndroidViewModel(app) {
         try {
             // Interruptible: leaving the wizard mid-pairing closes the device instead of leaving a thread on it.
             runInterruptible(Dispatchers.IO) {
-                adbManager.connectIos(usbManager!!, device) { _step.value = Step.Trust }
+                adbManager.connectIos(device) { _step.value = Step.Trust }
             }
             _step.value = Step.Connected
         } catch (c: CancellationException) {

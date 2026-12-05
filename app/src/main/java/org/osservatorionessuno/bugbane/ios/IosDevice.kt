@@ -1,7 +1,7 @@
 package org.osservatorionessuno.bugbane.ios
 
+import android.content.Context
 import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
 import androidx.annotation.WorkerThread
 import org.osservatorionessuno.libidevice.lockdown.LockdownClient
 import org.osservatorionessuno.libidevice.lockdown.LockdownException
@@ -50,8 +50,8 @@ class IosDevice private constructor(
          * it waits for the owner) and starts a session. The record is not kept: each connection pairs anew.
          */
         @WorkerThread
-        fun connect(usbManager: UsbManager, device: UsbDevice, onTrustPending: () -> Unit): IosDevice {
-            val mux = IosUsb.open(usbManager, device)
+        fun connect(context: Context, device: UsbDevice, onTrustPending: () -> Unit): IosDevice {
+            val mux = IosUsb.open(context, device)
             try {
                 val lockdown = LockdownClient(mux, "Bugbane")
                 var record = lockdown.newPairRecord(UUID.randomUUID().toString().uppercase())

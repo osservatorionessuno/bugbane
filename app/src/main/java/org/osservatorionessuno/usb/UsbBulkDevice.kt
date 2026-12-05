@@ -24,10 +24,10 @@ import java.util.concurrent.TimeoutException
 private const val TAG = "UsbBulkDevice"
 
 /**
- * One vendor-class bulk interface of an attached USB device, with this phone as the host: what ADB (libadb) runs
- * on, and any other protocol that takes a raw chunk mover ([adb] adapts this one to libadb's interface).
- * Transfers are queued requests on direct buffers so nothing on the Java heap is pinned while a transfer waits,
- * and a pulled cable fails the pending transfer at once through the detach broadcast.
+ * One vendor-class bulk interface of an attached USB device, with this phone as the host: what ADB (libadb) and
+ * usbmux (libidevice) both run on. Both libraries take the raw chunk mover as an interface; [adb] and [mux] adapt
+ * this one to each. Transfers are queued requests on direct buffers so nothing on the Java heap is pinned while
+ * a transfer waits, and a pulled cable fails the pending transfer at once through the detach broadcast.
  */
 class UsbBulkDevice private constructor(
     context: Context,
@@ -247,6 +247,15 @@ class UsbBulkDevice private constructor(
         override fun bulkWrite(buffer: ByteArray, offset: Int, length: Int) = write(buffer, offset, length)
         override fun getMaxBulkSize() = MAX_BULK_SIZE
         override fun isConnected() = isOpen
+        override fun close() = this@UsbBulkDevice.close()
+    }
+
+    /** This device as libidevice sees it. */
+    fun mux(): org.osservatorionessuno.libidevice.usbmux.UsbBulkIo = object : org.osservatorionessuno.libidevice.usbmux.UsbBulkIo {
+        override fun bulkRead(buffer: ByteArray, offset: Int, length: Int) = read(buffer, offset, length)
+        override fun bulkWrite(buffer: ByteArray, offset: Int, length: Int) = write(buffer, offset, length)
+        override val maxBulkSize = MAX_BULK_SIZE
+        override val maxPacketSize = this@UsbBulkDevice.maxPacketSize
         override fun close() = this@UsbBulkDevice.close()
     }
 }
