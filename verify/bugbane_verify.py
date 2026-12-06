@@ -133,7 +133,7 @@ def check_commitment(z, names, objects, report):
         report.skip("commitment", "no proofs in export")
         return None
     stated = z.read(d + "ers-root.sha256").decode().strip().lower()
-    for n in ("attestation.json", "attestation.p7s", "attestation.pem"):
+    for n in ("attestation.json", "attestation.p7s", "attestation.pem", "identity.p7s", "identity.pem"):
         if d + n in names:
             objects[d + n] = sha256_entry(z, d + n)
     root = ers_root(objects.values())
@@ -710,11 +710,37 @@ def main():
     return finish(report, args)
 
 
+ARCHIVE_FORMAT = 2
+
+
+def check_format(z, names, report):
+    """The archive format number in acquisition.json: 1 is an archive from before the evidence
+    seal (artifacts only), 2 is the layout this verifier implements, anything newer is refused."""
+    fmt = 1
+    if "acquisition.json" in names:
+        try:
+            fmt = int(json.loads(z.read("acquisition.json")).get("format_version", 1))
+        except (ValueError, TypeError):
+            report.fail("format", "acquisition.json does not parse")
+            return None
+    if fmt > ARCHIVE_FORMAT:
+        report.fail("format", "archive format %d is newer than this verifier (format %d); update it" % (fmt, ARCHIVE_FORMAT))
+        return None
+    if fmt < ARCHIVE_FORMAT:
+        report.skip("format", "archive format %d, from before the evidence seal: artifacts checked, no proofs expected" % fmt)
+    else:
+        report.ok("format", "archive format %d" % fmt)
+    return fmt
+
+
 def run_checks(z, ca_file, trusted_lists, lotl, attestation_roots, report):
     names = set(z.namelist())
+    fmt = check_format(z, names, report)
+    if fmt is None:
+        return
     trusted_lists = check_trusted_lists(trusted_lists, lotl, report)
     objects = check_artifacts(z, names, report)
-    if objects:
+    if objects and fmt == ARCHIVE_FORMAT:
         archive_root = ers_root(objects.values())
         digest = check_commitment(z, names, objects, report)
         check_container(z, names, objects, report)

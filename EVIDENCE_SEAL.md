@@ -1,4 +1,4 @@
-# Evidence seal
+# Evidence seal (archive format 2)
 
 This document describes the evidence seal: how Bugbane binds an acquisition to a point in
 time and to the device state and app build that produced it, and how a third party verifies
@@ -281,4 +281,13 @@ artifacts. Artifact names and digests appear only inside the encrypted archive a
 - Time-stamping certificates are outside Certificate Transparency; the trusted lists are signed but not append-only logged. Only the Bitcoin proof is publicly logged.
 - A replacement token obtained after a revocation proves existence as of its own time; the original time rests on the other proofs.
 - A kind enabled in Settings after an acquisition is not fetched for that acquisition.
-- Exports made before the ASiC layout carry `evidence/hashes.csv.sha256` as commitment; the verifier accepts both.
+- Archives from before the seal carry `format_version` 1 in `acquisition.json` and no proofs; the verifier checks their artifacts and expects nothing else.
+
+## 11. Format history
+
+`acquisition.json` carries `format_version`, the number of the whole archive format: ZIP layout, manifest rules, commitment rule, sidecar files and statement, export layout. It increments only when a verifier written for the previous number would misread a new archive; adding an optional file does not count.
+
+| format | app | layout |
+|---|---|---|
+| 1 | 0.3.0 | age v1 over a ZIP of artifacts, `hashes.csv`, `acquisition.json`; artifacts cut short by the free-space guard left out of the manifest; no proofs |
+| 2 | this document | `mimetype` first; every stored artifact in the manifest; RFC 4998 commitment over the archive objects and the attestation files; sidecar `evidence/` as in section 4.4; statement with archive root, acquisition id, target identifiers, app version, identity fingerprint, time; ASiC-E export with evidence records and manifests |

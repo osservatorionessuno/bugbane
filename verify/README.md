@@ -14,6 +14,7 @@ What is checked and what each line means:
 
 | line | meaning |
 |---|---|
+| `format` | `format_version` in `acquisition.json`: 2 is the layout this script implements; 1, or no field, is an archive from before the seal, checked for its artifacts only; a newer number stops the run |
 | `artifacts vs hashes.csv` | every file listed in the manifest is present and its sha256 matches; artifacts the phone's free-space reserve cut short are listed as stored and counted, with their names in `acquisition.json` |
 | `list of lists`, `trusted list <file>` | with `signxml` installed: each trusted list's XML signature verifies with the certificate it embeds; with `--lotl`, that certificate is one the EU list of lists names for the territory, and the list of lists is itself signed by a certificate published in the Official Journal (`fixtures/lotl-signers.pem`). A list that fails is not used for the eidas check |
 | `commitment` | `META-INF/evidence/ers-root.sha256` equals the RFC 4998 root recomputed from the archive (sha256 of the sorted digests of every artifact in `hashes.csv`, the manifest, the index and, when present, the three attestation files); this is the value every time proof commits to |

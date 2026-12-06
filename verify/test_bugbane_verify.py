@@ -168,3 +168,17 @@ def test_attestation_chain_is_parsed_from_the_cert_nearest_the_root_and_verified
     r5 = v.Report(); v.check_attestation(z, set(z.namelist()), archive_root, os.path.join(HERE, "fixtures", "attestation-roots.pem"), r5); assert r5.failed
     z6 = export(**{"identity.pem": None})
     r6 = v.Report(); v.check_attestation(z6, set(z6.namelist()), archive_root, roots, r6); assert r6.items[1]["status"] == "FAIL"
+
+
+def test_archive_format_gates_the_checks():
+    def export(index):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("hashes.csv", "")
+            z.writestr("acquisition.json", index)
+        return zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+    for index, status, word in [('{"format_version": 2}', "ok", "format 2"), ('{"format_version": 1}', "skipped", "before"), ('{}', "skipped", "before"), ('{"format_version": 3}', "FAIL", "newer")]:
+        r = v.Report()
+        z = export(index)
+        v.run_checks(z, None, [], None, None, r)
+        assert r.items[0]["check"] == "format" and r.items[0]["status"] == status and word in r.items[0]["detail"], (index, r.items)
