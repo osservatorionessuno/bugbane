@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.osservatorionessuno.qf.crypto.age.AgeFormatException
+import org.osservatorionessuno.qf.crypto.age.MlKem768X25519Identity
 import org.osservatorionessuno.qf.crypto.age.ScryptIdentity
 import org.osservatorionessuno.qf.crypto.age.ScryptRecipient
 import org.osservatorionessuno.qf.crypto.age.X25519Identity
@@ -177,6 +178,27 @@ class EncryptedArchiveTest {
         System.getProperty("bugbane.dumpExport")?.let { dir ->
             File(dir, "bugbane_export.age").writeBytes(exportBytes)
         }
+    }
+
+    @Test
+    fun `rewrapInPlace moves an archive to the post-quantum recipient, payload untouched`() {
+        val old = X25519Identity.generate()
+        val pq = MlKem768X25519Identity.generate()
+        val file = tempAgeFile(encrypt(old, entries()))
+        val payload = bodyOf(file.readBytes())
+
+        assertTrue(AgeExporter.rewrapInPlace(file, listOf(old), pq.recipient()))
+        assertArrayEquals(payload, bodyOf(file.readBytes()), "payload copied verbatim")
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+        assertThrows(AgeFormatException::class.java) { decryptZip(file.readBytes(), listOf(old)) }
+        val recovered = decryptZip(file.readBytes(), listOf(pq))
+        entries().forEach { e -> assertArrayEquals(e.open().readBytes(), recovered[e.name], e.name) }
+
+        // Already re-wrapped: the old identity opens nothing and the file is left alone.
+        val migrated = file.readBytes()
+        assertFalse(AgeExporter.rewrapInPlace(file, listOf(old), pq.recipient()))
+        assertArrayEquals(migrated, file.readBytes())
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
     }
 
     private fun bodyOf(age: ByteArray): ByteArray {

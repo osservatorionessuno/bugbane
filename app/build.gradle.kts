@@ -1,14 +1,14 @@
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.junit5)
 }
 
 android {
     namespace = "org.osservatorionessuno.bugbane"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "org.osservatorionessuno.bugbane"
@@ -55,11 +55,11 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin {
-        compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11 }
+        compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
     }
 
     buildFeatures {
@@ -70,6 +70,8 @@ android {
     lint {
         // Translations lag behind source strings; don't fail the build on them
         warning += "MissingTranslation"
+        // Compose 1.13 flags context.getString inside composables; the existing call sites stay a warning.
+        warning += "LocalContextGetResourceValueCall"
     }
 
     testOptions {
@@ -176,6 +178,8 @@ dependencies {
     implementation(libs.zxing.core)
     // X.509 certificate generation for ADB pairing (BouncyCastle)
     implementation(libs.bouncycastle.pkix)
+    // libadb pulls bctls; every BouncyCastle jar stays on one version.
+    implementation(libs.bouncycastle.tls)
 
     // Streaming encrypted+compressed acquisition archive (age + ZIP) engine.
     implementation(project(":crypto"))
