@@ -4,6 +4,9 @@ import org.osservatorionessuno.qf.crypto.age.AgeFormat
 import org.osservatorionessuno.qf.crypto.age.AgeIdentity
 import org.osservatorionessuno.qf.crypto.age.AgeRecipient
 import org.osservatorionessuno.qf.crypto.age.AgeStanza
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -19,11 +22,37 @@ import java.io.OutputStream
  */
 object AgeExporter {
     fun export(atRest: InputStream, identities: List<AgeIdentity>, recipient: AgeRecipient, out: OutputStream) {
+        if (!rewrap(atRest, identities, recipient, out)) throw IllegalStateException(NO_STANZA)
+    }
+
+    /**
+     * Re-wrap [archive] to [recipient] in place. The new file is written beside the
+     * archive and renamed over it; a crash leaves either the old or the new one. The
+     * file key is unchanged, so a cached one keeps opening it. Returns false and leaves
+     * the archive untouched when none of [identities] opens it (already re-wrapped).
+     */
+    fun rewrapInPlace(archive: File, identities: List<AgeIdentity>, recipient: AgeRecipient): Boolean {
+        val tmp = File(archive.parentFile, archive.name + ".tmp")
+        try {
+            val done = archive.inputStream().use { src ->
+                FileOutputStream(tmp).use { out ->
+                    rewrap(src, identities, recipient, out).also { out.fd.sync() }
+                }
+            }
+            if (done && !tmp.renameTo(archive)) throw IOException("unable to replace ${archive.name}")
+            return done
+        } finally {
+            tmp.delete() // no-op after the rename; removes a half-written copy otherwise
+        }
+    }
+
+    private fun rewrap(atRest: InputStream, identities: List<AgeIdentity>, recipient: AgeRecipient, out: OutputStream): Boolean {
         val header = AgeFormat.parse(atRest)            // atRest is now positioned at the payload
-        val fileKey = unwrap(identities, header.stanzas)
+        val fileKey = identities.firstNotNullOfOrNull { it.unwrap(header.stanzas) } ?: return false
         AgeFormat.verifyMac(fileKey, header)
         AgeFormat.write(out, recipient.wrap(fileKey), fileKey)
         atRest.copyTo(out)                              // payload, verbatim
+        return true
     }
 
     /**
@@ -40,7 +69,8 @@ object AgeExporter {
         return newHeaderSize + (atRestTotalSize - header.headerBytes)
     }
 
+    private const val NO_STANZA = "no usable recipient stanza in archive"
+
     private fun unwrap(identities: List<AgeIdentity>, stanzas: List<AgeStanza>): ByteArray =
-        identities.firstNotNullOfOrNull { it.unwrap(stanzas) }
-            ?: throw IllegalStateException("no usable recipient stanza in archive")
+        identities.firstNotNullOfOrNull { it.unwrap(stanzas) } ?: throw IllegalStateException(NO_STANZA)
 }

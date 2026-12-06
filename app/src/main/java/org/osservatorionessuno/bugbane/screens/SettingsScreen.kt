@@ -2,7 +2,6 @@ package org.osservatorionessuno.bugbane.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -18,8 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +30,8 @@ import androidx.compose.ui.res.pluralStringResource
 import org.osservatorionessuno.bugbane.BuildConfig
 import org.osservatorionessuno.bugbane.R
 import org.osservatorionessuno.bugbane.components.MIN_ACQUISITION_PASSWORD_LENGTH
+import org.osservatorionessuno.bugbane.components.PasswordField
+import org.osservatorionessuno.bugbane.components.PostQuantumMigrationDialog
 import org.osservatorionessuno.bugbane.utils.ConfigurationManager
 import org.osservatorionessuno.bugbane.utils.Role
 import org.osservatorionessuno.bugbane.utils.SlideshowManager
@@ -127,19 +126,27 @@ fun SettingsScreen() {
         CustomIndicatorsCard(formatEpoch = ::formatEpoch)
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Only the passphrase tiers have a password to change.
-        val passwordTier = remember {
-            AcquisitionIdentityVault.tier(context)?.takeIf { it.usesPassphrase }
-        }
-        if (passwordTier != null) {
-            ChangeAcquisitionPasswordCard()
+        // Factor changes reseal only the current identity. They wait until the
+        // migration has retired the legacy one.
+        var migrationPending by remember { mutableStateOf(AcquisitionIdentityVault.needsPostQuantumMigration(context)) }
+        if (migrationPending) {
+            PendingMigrationCard(onDone = { migrationPending = false })
+            Spacer(modifier = Modifier.height(16.dp))
+        } else {
+            // Only the passphrase tiers have a password to change.
+            val passwordTier = remember {
+                AcquisitionIdentityVault.tier(context)?.takeIf { it.usesPassphrase }
+            }
+            if (passwordTier != null) {
+                ChangeAcquisitionPasswordCard()
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // Add/remove a protection factor (only where there's a fingerprint gate to
+            // add a password to, or a two-factor setup to drop a factor from).
+            ManageProtectionCard()
             Spacer(modifier = Modifier.height(16.dp))
         }
-
-        // Add/remove a protection factor (only where there's a fingerprint gate to
-        // add a password to, or a two-factor setup to drop a factor from).
-        ManageProtectionCard()
-        Spacer(modifier = Modifier.height(16.dp))
 
         RoleCard()
         Spacer(modifier = Modifier.height(16.dp))
@@ -802,18 +809,32 @@ private fun AddPasswordDialog(onDone: (changed: Boolean) -> Unit) {
     )
 }
 
+/** Replaces the protection cards while the post-quantum migration is pending. */
 @Composable
-private fun PasswordField(value: String, onValueChange: (String) -> Unit, label: String, error: String?, enabled: Boolean) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        supportingText = { if (error != null) Text(error) },
-        singleLine = true,
-        isError = error != null,
-        enabled = enabled,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+private fun PendingMigrationCard(onDone: () -> Unit) {
+    var showDialog by remember { mutableStateOf(false) }
+    Card(
         modifier = Modifier.fillMaxWidth(),
-    )
-} 
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = stringResource(R.string.settings_protection_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_pq_migration_pending),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = { showDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.acquisition_pq_migration_upgrade))
+            }
+        }
+    }
+    if (showDialog) {
+        PostQuantumMigrationDialog(onDone = { showDialog = false; onDone() }, onDismiss = { showDialog = false })
+    }
+}

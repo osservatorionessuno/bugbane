@@ -12,11 +12,20 @@ import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.osservatorionessuno.bugbane.R
+import org.osservatorionessuno.qf.crypto.age.AgeRecipient
+import org.osservatorionessuno.qf.crypto.age.DestroyableAgeIdentity
+import org.osservatorionessuno.qf.crypto.age.MlKem768X25519Identity
+import org.osservatorionessuno.qf.crypto.age.MlKem768X25519Recipient
 import org.osservatorionessuno.qf.crypto.age.X25519Identity
 import org.osservatorionessuno.qf.crypto.age.X25519Recipient
+import org.osservatorionessuno.qf.crypto.age.AgeFormatException
+import org.osservatorionessuno.qf.storage.ARCHIVE_FILE
 import java.io.File
 import java.io.IOException
 import java.security.SecureRandom
@@ -28,8 +37,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * The device **acquisition identity**: a single X25519 keypair every acquisition
- * is encrypted to.
+ * The device **acquisition identity**: a single post-quantum age keypair (X-Wing:
+ * ML-KEM-768 + X25519, the `mlkem768x25519` recipient) every acquisition is
+ * encrypted to. Identities from earlier releases are X25519; [migrateToPostQuantum]
+ * replaces them and re-wraps their acquisitions.
  *
  * The public key is stored in the clear, so *acquiring* never needs a secret and
  * never prompts. The private key — which reads or exports an acquisition — is
@@ -57,8 +68,13 @@ object AcquisitionIdentityVault {
     // be left in a half-written / mismatched state by a crash. Layout:
     //   [public key: PUB_SIZE][tier tag: 1][sealed blob …]
     // where the sealed blob of a biometric tier is [auth mode tag: 1][wrapped …].
-    private const val IDENTITY_FILE = "acquisition_identity"
-    private const val PUB_SIZE = 32
+    private const val IDENTITY_FILE = "acquisition_identity_pq"
+    private const val PUB_SIZE = 1216 // X-Wing public key
+
+    // The legacy identity: same layout with a 32-byte X25519 public key.
+    // [migrateToPostQuantum] deletes it after re-wrapping every acquisition.
+    private const val LEGACY_IDENTITY_FILE = "acquisition_identity"
+    private const val LEGACY_PUB_SIZE = 32
 
     // Auth mode is a key-creation-time property, so each mode wraps under its own
     // alias: a mode switch creates the new key and atomically rewrites the file
@@ -142,7 +158,13 @@ object AcquisitionIdentityVault {
         NONE,
     }
 
-    fun passwordPromptKind(context: Context): PasswordPromptKind = when (tier(context)) {
+    fun passwordPromptKind(context: Context): PasswordPromptKind = when {
+        // Suspended while a migration is pending: a reseal would cover only the current identity.
+        needsPostQuantumMigration(context) -> PasswordPromptKind.NONE
+        else -> passwordPromptKindFor(tier(context))
+    }
+
+    private fun passwordPromptKindFor(tier: Tier?): PasswordPromptKind = when (tier) {
         Tier.PASSPHRASE, Tier.STRONGBOX_PASSPHRASE, Tier.TEE_PASSPHRASE -> PasswordPromptKind.NONE
         Tier.STRONGBOX -> PasswordPromptKind.SE_OPTIONAL
         Tier.TEE_AUTH -> PasswordPromptKind.TEE_ENCOURAGED
@@ -205,19 +227,15 @@ object AcquisitionIdentityVault {
 
     // ---------------------------------------------------------------- state
 
-    fun isInitialized(context: Context): Boolean = identityBytes(context) != null
+    fun isInitialized(context: Context): Boolean = stored(context) != null
 
     /** The tier chosen at setup, or null if no identity is persisted yet. */
-    fun tier(context: Context): Tier? {
-        val bytes = identityBytes(context) ?: return null
-        val tag = bytes[PUB_SIZE]
-        return Tier.entries.firstOrNull { it.tag == tag }
-    }
+    fun tier(context: Context): Tier? = stored(context)?.tier
 
     /** The identity's [AuthMode], or null when there is no biometric-tier identity. */
     fun authMode(context: Context): AuthMode? {
-        val tier = tier(context)?.takeIf { it.usesBiometric } ?: return null
-        return authModeOf(sealedBlob(context, tier.tag))
+        val s = stored(context)?.takeIf { it.tier?.usesBiometric == true } ?: return null
+        return authModeOf(s.blob)
     }
 
     // ------------------------------------------------------------ recipients
@@ -227,12 +245,10 @@ object AcquisitionIdentityVault {
      * its public key; otherwise an in-memory ephemeral keypair (reused until the
      * password step seals it). No secret is unlocked, so this never prompts.
      */
-    fun recipient(context: Context): X25519Recipient {
-        persistedPublicKey(context)?.let { return X25519Recipient(it) }
+    fun recipient(context: Context): AgeRecipient {
+        stored(context)?.let { return if (it.legacy) X25519Recipient(it.publicKey) else MlKem768X25519Recipient(it.publicKey) }
         val secret = pendingSecret ?: newSecret().also { pendingSecret = it }
-        // copyOf + destroy: pendingSecret is retained; X25519Identity would otherwise zero it.
-        val identity = X25519Identity(secret.copyOf())
-        return identity.recipient().also { identity.destroy() }
+        return MlKem768X25519Recipient(publicKeyOf(secret))
     }
 
     fun hasPendingEphemeral(): Boolean = pendingSecret != null
@@ -390,12 +406,12 @@ object AcquisitionIdentityVault {
     // --------------------------------------------------------------- unlock
 
     /** Unlock a [Tier.STRONGBOX] or [Tier.TEE_AUTH] identity with one biometric/credential prompt. */
-    suspend fun unlockWithBiometric(activity: Context): X25519Identity {
+    suspend fun unlockWithBiometric(activity: Context): DestroyableAgeIdentity {
         val tier = tier(activity)
         check(tier != null && tier.usesBiometric && !tier.usesPassphrase) {
             "tier does not unlock with biometric alone"
         }
-        return X25519Identity(openOuter(activity, tier))
+        return identityOf(activity, openOuter(activity, tier))
     }
 
     /**
@@ -418,7 +434,7 @@ object AcquisitionIdentityVault {
      * process-lifetime for two-factor (the fingerprint still gates every read), else a
      * bounded, screen-off-evicted window (see [PassphraseKeyCache]).
      */
-    suspend fun openPassphraseWithPassword(context: Context, inner: ByteArray, passphrase: ByteArray): X25519Identity? {
+    suspend fun openPassphraseWithPassword(context: Context, inner: ByteArray, passphrase: ByteArray): DestroyableAgeIdentity? {
         val key = withContext(Dispatchers.Default) { PassphraseKeyWrap.deriveKey(inner, passphrase) }
         val secret = PassphraseKeyWrap.openWithKey(inner, key)
         if (secret == null) {
@@ -426,14 +442,14 @@ object AcquisitionIdentityVault {
             return null
         }
         cachePassphraseKey(context, key) // copies then zeroes key
-        return X25519Identity(secret)
+        return identityOf(context, secret)
     }
 
     /**
      * Open the [inner] blob with the session-cached derived key, if any — no prompt, no
      * Argon2. Null when nothing is cached or the cached key no longer fits (then evicted).
      */
-    fun tryCachedPassphrase(inner: ByteArray): X25519Identity? {
+    fun tryCachedPassphrase(context: Context, inner: ByteArray): DestroyableAgeIdentity? {
         val key = PassphraseKeyCache.get() ?: return null
         val secret = PassphraseKeyWrap.openWithKey(inner, key)
         key.fill(0)
@@ -441,7 +457,7 @@ object AcquisitionIdentityVault {
             PassphraseKeyCache.evict()
             return null
         }
-        return X25519Identity(secret)
+        return identityOf(context, secret)
     }
 
     private fun cachePassphraseKey(context: Context, key: ByteArray) {
@@ -477,6 +493,7 @@ object AcquisitionIdentityVault {
      */
     fun discardIdentity(context: Context) {
         identityFile(context).delete()
+        legacyIdentityFile(context).delete()
         AUTH_KEY_ALIASES.forEach { AndroidKeystoreKeyVault.deleteKey(it) }
         AndroidKeystoreKeyVault.deleteKey(TEE_BIND_KEY_ALIAS)
         prefs(context).edit().remove(KEY_UNSEALED).remove(KEY_PROMPT_DISMISSED).apply()
@@ -545,6 +562,7 @@ object AcquisitionIdentityVault {
      * re-wrap when switching to [AuthMode.PER_OPERATION]. False on a non-biometric tier.
      */
     suspend fun setAuthMode(activity: Context, mode: AuthMode): Boolean {
+        if (needsPostQuantumMigration(activity)) return false
         val tier = tier(activity)?.takeIf { it.usesBiometric } ?: return false
         if (authMode(activity) == mode) return true
         val inner = openOuter(activity, tier)
@@ -554,9 +572,62 @@ object AcquisitionIdentityVault {
         } finally {
             inner.fill(0)
         }
-        pruneKeystore(tier, mode)
+        pruneKeystore(activity, tier, mode)
         return true
     }
+
+    // ------------------------------------------------- post-quantum migration
+
+    /** True while the identity is the legacy X25519 one, so [migrateToPostQuantum] is due. */
+    fun needsPostQuantumMigration(context: Context): Boolean = legacyIdentityFile(context).exists()
+
+    /** Tier of the legacy identity a pending migration still has to unlock. */
+    fun pendingMigrationTier(context: Context): Tier? = stored(context, legacy = true)?.tier
+
+    /**
+     * Replace the legacy X25519 identity with a fresh post-quantum one under the same
+     * tier, auth mode and [passphrase] (required on a passphrase tier), then re-wrap
+     * every archive under [acquisitionsDir] to it: only the header changes, the
+     * payload is copied as is, one atomic rename per archive. Resumable: the new
+     * identity is kept once written, re-wrapped archives are skipped, and the legacy
+     * file goes only after the last archive. Prompts as the tier requires. False on
+     * a wrong passphrase.
+     */
+    suspend fun migrateToPostQuantum(activity: Context, passphrase: ByteArray?, acquisitionsDir: File): Boolean = migrationLock.withLock {
+        // A malformed legacy file holds nothing recoverable and is deleted.
+        val legacy = stored(activity, legacy = true) ?: run { legacyIdentityFile(activity).delete(); return true }
+        val tier = checkNotNull(legacy.tier) { "unknown legacy identity tier" }
+        val old = X25519Identity(unlockSecret(activity, tier, passphrase, legacy.blob) ?: return false)
+        try {
+            if (!identityFile(activity).exists()) {
+                val mode = if (tier.usesBiometric) authModeOf(legacy.blob) else AuthMode.WINDOW
+                sealAndStore(activity, tier, newSecret(), passphrase, mode)
+            }
+            val recipient = recipient(activity)
+            // Each archive flips atomically; cancellation does not stop the loop between two.
+            withContext(NonCancellable + Dispatchers.IO) {
+                for (dir in acquisitionsDir.listFiles().orEmpty()) {
+                    val archive = File(dir, ARCHIVE_FILE)
+                    if (!archive.isFile) continue
+                    try {
+                        AgeExporter.rewrapInPlace(archive, listOf(old), recipient)
+                    } catch (_: AgeFormatException) {
+                        // A torn or corrupt header is unreadable with any key; the archive is left as is.
+                    }
+                }
+                legacyIdentityFile(activity).delete()
+            }
+        } finally {
+            old.destroy()
+        }
+        true
+    }
+
+    // One migration at a time: a second dialog (rotation, Settings, detail screen) waits.
+    private val migrationLock = Mutex()
+
+    /** Both identity files exist: a migration started and has not finished. */
+    fun migrationInterrupted(context: Context): Boolean = legacyIdentityFile(context).exists() && identityFile(context).exists()
 
     // ------------------------------------------------------------- internals
 
@@ -564,9 +635,13 @@ object AcquisitionIdentityVault {
 
     private fun publicKeyOf(secret: ByteArray): ByteArray {
         // copyOf + destroy: the caller still owns and later zeroes secret.
-        val identity = X25519Identity(secret.copyOf())
+        val identity = MlKem768X25519Identity(secret.copyOf())
         return identity.publicKeyBytes().also { identity.destroy() }
     }
+
+    /** Identity over the unlocked [secret] (takes ownership), of the persisted identity's kind. */
+    private fun identityOf(context: Context, secret: ByteArray): DestroyableAgeIdentity =
+        if (stored(context)?.legacy == true) X25519Identity(secret) else MlKem768X25519Identity(secret)
 
     private fun teeBindVault() = AndroidKeystoreKeyVault.getOrCreateKeyVault(
         TEE_BIND_KEY_ALIAS, AndroidKeystoreKeyVault.StrongBoxPolicy.NEVER,
@@ -610,17 +685,23 @@ object AcquisitionIdentityVault {
         oldPassphrase: ByteArray?,
         newPassphrase: ByteArray?,
     ): Boolean {
+        if (needsPostQuantumMigration(activity)) return false // a reseal would cover only the current identity
         // Read before sealAndStore overwrites the file: factor changes keep the mode.
         val mode = authMode(activity) ?: AuthMode.WINDOW
         val secret = unlockSecret(activity, from, oldPassphrase) ?: return false
         sealAndStore(activity, target, secret, newPassphrase, mode) // takes ownership of secret
-        pruneKeystore(target, mode)
+        pruneKeystore(activity, target, mode)
         return true
     }
 
-    /** Recover the raw X25519 secret for [tier]; null on a wrong [passphrase]. Prompts iff auth-gated. */
-    private suspend fun unlockSecret(activity: Context, tier: Tier, passphrase: ByteArray?): ByteArray? {
-        val outer = openOuter(activity, tier)
+    /** Recover the raw secret for [tier]; null on a wrong [passphrase]. Prompts iff auth-gated. */
+    private suspend fun unlockSecret(
+        activity: Context,
+        tier: Tier,
+        passphrase: ByteArray?,
+        blob: ByteArray = sealedBlob(activity, tier.tag),
+    ): ByteArray? {
+        val outer = openOuter(activity, tier, blob)
         if (!tier.usesPassphrase) return outer
         val secret = withContext(Dispatchers.Default) { PassphraseKeyWrap.open(outer, passphrase!!) }
         outer.fill(0)
@@ -628,7 +709,9 @@ object AcquisitionIdentityVault {
     }
 
     /** Delete the auth-gated keystore keys the now-current [tier]+[mode] doesn't use. */
-    private fun pruneKeystore(tier: Tier, mode: AuthMode) {
+    private fun pruneKeystore(context: Context, tier: Tier, mode: AuthMode) {
+        // The legacy blob is still wrapped by one of these until the migration ends.
+        if (needsPostQuantumMigration(context)) return
         val keep = authKeyAlias(tier, mode) // null for PASSPHRASE: (non-auth) device-bind key, kept
         for (alias in AUTH_KEY_ALIASES) {
             if (alias != keep) AndroidKeystoreKeyVault.deleteKey(alias)
@@ -671,8 +754,7 @@ object AcquisitionIdentityVault {
      * a biometric-only tier, or the Argon2id blob for a passphrase tier (opened with the
      * password). Prompts as the identity's [AuthMode] requires on a biometric tier.
      */
-    private suspend fun openOuter(activity: Context, tier: Tier): ByteArray {
-        val blob = sealedBlob(activity, tier.tag)
+    private suspend fun openOuter(activity: Context, tier: Tier, blob: ByteArray = sealedBlob(activity, tier.tag)): ByteArray {
         if (!tier.usesBiometric) return teeBindVault().unwrap(blob)
         val mode = authModeOf(blob)
         val wrapped = blob.copyOfRange(1, blob.size)
@@ -707,9 +789,9 @@ object AcquisitionIdentityVault {
         checkNotNull(AuthMode.entries.firstOrNull { it.tag == blob[0] }) { "unknown auth mode" }
 
     private fun sealedBlob(context: Context, expectedTier: Byte): ByteArray {
-        val bytes = identityBytes(context) ?: error("acquisition identity not initialized")
-        check(bytes[PUB_SIZE] == expectedTier) { "acquisition identity tier mismatch" }
-        return bytes.copyOfRange(PUB_SIZE + 1, bytes.size)
+        val s = stored(context) ?: error("acquisition identity not initialized")
+        check(s.sealed[0] == expectedTier) { "acquisition identity tier mismatch" }
+        return s.blob
     }
 
     /**
@@ -725,16 +807,23 @@ object AcquisitionIdentityVault {
         PassphraseKeyCache.evict()
     }
 
-    /** Whole identity file if present and well-formed (public key + at least a tier byte). */
-    private fun identityBytes(context: Context): ByteArray? {
-        val f = identityFile(context)
-        if (!f.exists()) return null
-        val b = f.readBytes()
-        return if (b.size > PUB_SIZE) b else null
+    /** A persisted identity file, split; [sealed] is the tier-tagged blob. */
+    private class Stored(val publicKey: ByteArray, val sealed: ByteArray, val legacy: Boolean) {
+        val tier: Tier? get() = Tier.entries.firstOrNull { it.tag == sealed[0] }
+        val blob: ByteArray get() = sealed.copyOfRange(1, sealed.size)
     }
 
-    private fun persistedPublicKey(context: Context): ByteArray? =
-        identityBytes(context)?.copyOfRange(0, PUB_SIZE)
+    /** The current identity if present and well-formed: the post-quantum one, else the legacy X25519 one. */
+    private fun stored(context: Context, legacy: Boolean = !identityFile(context).exists()): Stored? {
+        val f = if (legacy) legacyIdentityFile(context) else identityFile(context)
+        val pubSize = if (legacy) LEGACY_PUB_SIZE else PUB_SIZE
+        if (!f.exists()) return null
+        val b = f.readBytes()
+        if (b.size <= pubSize) return null
+        return Stored(b.copyOfRange(0, pubSize), b.copyOfRange(pubSize, b.size), legacy)
+    }
+
+    private fun persistedPublicKey(context: Context): ByteArray? = stored(context)?.publicKey
 
     private fun writeAtomically(target: File, bytes: ByteArray) {
         val tmp = File(target.parentFile, "${target.name}.tmp")
@@ -743,6 +832,7 @@ object AcquisitionIdentityVault {
     }
 
     private fun identityFile(context: Context) = File(context.filesDir, IDENTITY_FILE)
+    private fun legacyIdentityFile(context: Context) = File(context.filesDir, LEGACY_IDENTITY_FILE)
 
     /**
      * Run [op] on an auth-gated key; if the authentication window has lapsed

@@ -38,6 +38,7 @@ import org.osservatorionessuno.bugbane.AcquisitionActivity
 import org.osservatorionessuno.bugbane.RemoteScanActivity
 import org.osservatorionessuno.bugbane.components.LayeredProgressIndicator
 import org.osservatorionessuno.bugbane.components.AcquisitionIdentityLostDialog
+import org.osservatorionessuno.bugbane.components.PostQuantumMigrationDialog
 import org.osservatorionessuno.bugbane.utils.AcquisitionRecovery
 import org.osservatorionessuno.qf.crypto.AcquisitionIdentityVault
 import org.osservatorionessuno.bugbane.INTENT_EXIT_BACKPRESS
@@ -228,6 +229,12 @@ fun ScanScreen() {
             onReset = { AcquisitionRecovery.begin(context) },
             onDismiss = { identityLost = false },
         )
+    }
+
+    // A legacy X25519 identity gets the upgrade dialog on every launch until it has run.
+    var pqMigration by remember { mutableStateOf(AcquisitionIdentityVault.needsPostQuantumMigration(context)) }
+    if (pqMigration) {
+        PostQuantumMigrationDialog(onDone = { pqMigration = false }, onDismiss = { pqMigration = false })
     }
 
     // Navigate to a freshly finished acquisition. This also fires when the

@@ -3,6 +3,7 @@ package org.osservatorionessuno.qf.crypto.age
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.generators.SCrypt
+import org.bouncycastle.crypto.hpke.HPKE
 import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.params.AEADParameters
@@ -63,6 +64,10 @@ internal object AgePrimitives {
     // age spec "scrypt recipient": scrypt with r=8, p=1, N=2^logN, 32-byte output.
     fun scrypt(passphrase: ByteArray, salt: ByteArray, logN: Int): ByteArray =
         SCrypt.generate(passphrase, salt, 1 shl logN, 8, 1, 32)
+
+    // age spec "mlkem768x25519 recipient": HPKE base mode (RFC 9180) with the X-Wing
+    // (ML-KEM-768 + X25519) KEM, HKDF-SHA-256 and ChaCha20-Poly1305.
+    fun xwingHpke(): HPKE = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_CHACHA20_POLY1305)
 
     // age spec "X25519 recipient": `X25519(ephemeral secret, basepoint)` — the ephemeral share.
     fun x25519Base(scalar: ByteArray): ByteArray {

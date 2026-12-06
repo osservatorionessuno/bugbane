@@ -41,6 +41,7 @@ import org.osservatorionessuno.qf.crypto.SessionKeyCache
 import org.osservatorionessuno.qf.crypto.age.DestroyableAgeIdentity
 import org.osservatorionessuno.bugbane.R
 import org.osservatorionessuno.bugbane.components.AcquisitionIdentityLostDialog
+import org.osservatorionessuno.bugbane.components.PostQuantumMigrationDialog
 import org.osservatorionessuno.bugbane.utils.AcquisitionRecovery
 import org.osservatorionessuno.bugbane.share.AcquisitionShareProvider
 import org.osservatorionessuno.bugbane.share.AcquisitionExport
@@ -84,6 +85,9 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
     var identityLost by remember { mutableStateOf(false) }
     // Guards the async unlock window: a double-tap must not launch two biometric prompts.
     var unlocking by remember { mutableStateOf(false) }
+    // Readers unlock only the current identity. In the half-migrated state the
+    // migration runs first, then the deferred action.
+    var migrationPending by remember { mutableStateOf<((DestroyableAgeIdentity) -> Unit)?>(null) }
 
     fun withUnlockedIdentity(onUnlocked: (DestroyableAgeIdentity) -> Unit) {
         // One unlock at a time: a password dialog is up, or an async unlock is in flight.
@@ -93,6 +97,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
         // archive's first actions need no unlock. The cache never holds the
         // identity, so every other acquisition keeps its full gate.
         SessionKeyCache.identityFor(acquisitionDir)?.let { onUnlocked(it); unlocking = false; return }
+        if (AcquisitionIdentityVault.migrationInterrupted(context)) { migrationPending = onUnlocked; unlocking = false; return }
 
         fun launchBiometric(block: suspend () -> Unit) = scope.launch {
             try {
@@ -119,7 +124,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
                 // on password-only). If the session already has the derived key, finish
                 // without a password prompt; otherwise raise the dialog with the inner blob.
                 val inner = AcquisitionIdentityVault.unlockPassphraseOuter(context)
-                val cached = AcquisitionIdentityVault.tryCachedPassphrase(inner)
+                val cached = AcquisitionIdentityVault.tryCachedPassphrase(context, inner)
                 if (cached != null) {
                     inner.fill(0)
                     onUnlocked(cached)
@@ -653,6 +658,12 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
     if (identityLost) {
         AcquisitionIdentityLostDialog(
             onReset = { AcquisitionRecovery.begin(context) },
+        )
+    }
+    migrationPending?.let { resume ->
+        PostQuantumMigrationDialog(
+            onDone = { migrationPending = null; withUnlockedIdentity(resume) },
+            onDismiss = { migrationPending = null },
         )
     }
 
