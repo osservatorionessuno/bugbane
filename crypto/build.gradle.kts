@@ -18,7 +18,7 @@ kotlin {
 
 dependencies {
     // BouncyCastle: the single crypto backend for our from-scratch age impl.
-    implementation("org.bouncycastle:bcprov-jdk15to18:1.84")
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     // Last standalone commons-compress (1.26+ pulls commons-io/lang3/codec). Pure Java.
     // Used only as a robust, ZIP64-aware reader over our decrypting SeekableByteChannel.
     implementation("org.apache.commons:commons-compress:1.25.0")

@@ -5,6 +5,7 @@ import org.osservatorionessuno.libbhttp.BhttpRequest
 import org.osservatorionessuno.libbhttp.BhttpResponse
 import org.osservatorionessuno.libbhttp.decodeResponseStream
 import org.osservatorionessuno.libbhttp.encodeRequest
+import org.osservatorionessuno.libohttp.KEM_MLKEM768_X25519
 import org.osservatorionessuno.libohttp.MEDIA_TYPE_CHUNKED_REQUEST
 import org.osservatorionessuno.libohttp.MEDIA_TYPE_CHUNKED_RESPONSE
 import org.osservatorionessuno.libohttp.OhttpClient
@@ -29,7 +30,9 @@ import java.util.zip.GZIPInputStream
  * shipped with the app ([EMBEDDED_KEY_CONFIG]).
  */
 class OhttpTransport : UpdateTransport {
-    private val client: OhttpClient = OhttpClient.fromKeyConfigList(EMBEDDED_KEY_CONFIG, BouncyCastleHpkeBackend())
+    // Post-quantum only: no fallback to the X25519 entry, which stays in the list for older apps.
+    private val client: OhttpClient =
+        OhttpClient.fromKeyConfigList(EMBEDDED_KEY_CONFIG, BouncyCastleHpkeBackend(), kems = listOf(KEM_MLKEM768_X25519))
 
     override fun get(path: String): BhttpResponse = getStream(path) { status, body -> BhttpResponse(status, emptyList(), body.readBytes()) }
 
@@ -147,10 +150,33 @@ class OhttpTransport : UpdateTransport {
          * Gateway key config (RFC 9458 §3, the `application/ohttp-keys` length-prefixed list format),
          * shipped with the app. On key rotation, regenerate from `https://update.bugbane.org/ohttp-keys`
          * and ship the new bytes in an app update.
-         * sha256 = 58a88a2136d3871cc9ab78786bc04b3aa91eb27076e964f5c729070e5a8252cc (pinned 2026-06).
+         * Two entries: key id 2 is MLKEM768-X25519 (X-Wing, post-quantum), key id 1 the original
+         * X25519 key that older apps still use. This app only ever encapsulates to the X-Wing key.
+         * sha256 = 98e9bc309c77c7b7a1bb2015001778b1f02490080e6c343a2db23d902ded9fb2 (pinned 2026-12-06).
          */
-        private val EMBEDDED_KEY_CONFIG: ByteArray =
-            Base64.getDecoder().decode("AC0BACBD/fKo5k/IUJ08ZOvqwhq7bZYEO6noR2al+vbhKIsyEwAIAAEAAQABAAM=")
+        internal val EMBEDDED_KEY_CONFIG: ByteArray =
+            Base64.getDecoder().decode(
+                """
+                BM0CZHoWJ80KGlI0GYa3S3NrK8MBdCMQayNWIrgepTd7nJpOQKlVoIGuAgWru2J5pRz5GZo3ao7a6oef63ntBJ5sGQgRxLbA9q9D
+                mJF80pLH9YlWenDqOTvjwiAphJxy8XfCe6RJuCbLmwZC3HpYNIaIps2tBba46Kj0yYgLk6C+JAJZ/EbwAcrYKIvn93Le8R5zkX8y
+                +jQxnKLXtoyovJg8UsEVS8gx4HT15izTJDrXg0zLcpcu/LnRN4a6wQPA9glWpBhYGaAyu5LbBC1iwSIiZ62vUwy8khIN8Ysc3Ddy
+                K5B2Ajroo7XtqhJhJA48Wkk32op0SyHio5Z1mqRMkWsAqi67M8IoMpqSNYcZgg+2l6DlsoJWJm3wp2dknI4RbJbIcSfSYHkpJZb0
+                A4uuKl45l1mluZ27sYrK/GlwcJFdm1MijKGh1RQ8Jo89JEHlc0b/gLk3iAayghJRqIYCpkJKPKFY60Oe014HFQjJ0ZsR9RsglTYY
+                wUrVRmisajhm9lXZlMHUum9sWiQ1ZszFSRtyawK70YHBO5zZUnh5XHgQ0FMzIGQXtQmbYELX0WrywrHkzMo3Q4Imc1+o0G/g4iFU
+                SbNzVorU8k7X+1bP/F7IMwwFBoY17I6U0Jo4iTsb7Ksk40IZvLvPlCMIw7W0Fj2nJ8LS25WAPDmWh8uqLDXEsmQUBC1VwEPzQ3vi
+                SMwuBQYo8AONpjVZKFcXg6YLIMi1AZNacKVXxMMpARahkbGfmmbJOTEnoce2QYhpUJk96bmC8q/EdIFKjLC0SS+75WHFCz4r1bHH
+                Ki/y6Jtwq7skS5t88sm2VSi6BC48ahFgIZlaSW+RHGMu4ViLOqWPXHyaqYJGgwDUNnOIoAPR+w3QNat1MGyxBAX/mZcY52lOnL0b
+                t5ytTCLYU6AQY4WiqqBI5ZotIBHEwFoU8mOqPLwOu056YzfaNZ4AkrkS2LRzkSOEs6np6obL01w9tXxs2ZiKALecVTIocIe0x1df
+                EUbr0awDJcl2l11x3Fd4RhuxKqB+1VZlzHVraLCMxKiqsawIxXjqqETsMMyhGmUjq3fC56jYkXaDnMzOxB+AVmtGZJaG+XiNhzo0
+                EpyUp7lZ2i0TtVVEOZ1uwFldCEYxmahtoAyx0qZNGysmM3n2FsQ+5X78V0yoyq6XXFizsZ5047Eo82Y0Ng6dcUxrmEfjWgo02c6i
+                Sy7c1BSUx71L1CQR+ToF6pp1MLQLt1Mo5aTJlowM5C3iwzK42joHknOZDM6t2CfTOEQVkkCz9MnlqDA/kiu4R7EoqoL/TM1O+Ku4
+                S0jYusQKJ7w94mtkE61o08nNlRqZuz+K9UGQy5+YMSdLE4eZyIPPBTGwGQO7QoxxAwgv+2EcuVYK2IWZh40namxqGl6biapwtqrs
+                kza+MiVHqXgAvA8Tl29WwCCgDDV9aC142iaFFRUJBimd9HGfAYbq+C/viRFgMgBjl6hC0zKBrJfIlHkw1yOqVcIOsn+ccRiXyKjQ
+                wYrh87jzMrtojF0kpDOOsQtwQTJporSgzBNNGxvZNcL7bYUmTn+7gO5OF9gJQrgFyQFORj9tjTcMv+W/YIc4lSKfCXnxBjcTVR6u
+                cXHqgvRjribwXjPX8Zk25ywU7GM1AAgAAQABAAEAAwAtAQAgQ/3yqOZPyFCdPGTr6sIau22WBDup6Edmpfr24SiLMhMACAABAAEA
+                AQAD
+                """.trimIndent().replace("\n", ""),
+            )
 
         /**
          * Oblivious relay resource that forwards encapsulated requests to our gateway. This relay

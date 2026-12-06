@@ -1,8 +1,13 @@
 package org.osservatorionessuno.bugbane.update
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.osservatorionessuno.libohttp.KEM_MLKEM768_X25519
+import org.osservatorionessuno.libohttp.KEM_X25519_HKDF_SHA256
+import org.osservatorionessuno.libohttp.KeyConfig
+import org.osservatorionessuno.libohttp.bouncycastle.BouncyCastleHpkeBackend
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.GZIPOutputStream
@@ -14,6 +19,15 @@ class OhttpTransportTest {
 
     private fun gzip(bytes: ByteArray): ByteArray =
         ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
+
+    // The transport only accepts the X-Wing entry, so the pinned list must carry one the backend can
+    // use (a transport is built in this test's setup). The X25519 entry stays for older apps.
+    @Test
+    fun `pinned key config carries the post-quantum key`() {
+        val configs = KeyConfig.parseList(OhttpTransport.EMBEDDED_KEY_CONFIG)
+        assertEquals(listOf(2 to KEM_MLKEM768_X25519, 1 to KEM_X25519_HKDF_SHA256), configs.map { it.keyId to it.kemId })
+        assertEquals(true, BouncyCastleHpkeBackend().supportsKem(KEM_MLKEM768_X25519))
+    }
 
     @Test
     fun `gzip response body is decompressed`() {
