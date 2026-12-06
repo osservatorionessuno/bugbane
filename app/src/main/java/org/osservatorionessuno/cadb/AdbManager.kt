@@ -9,6 +9,8 @@ import androidx.annotation.WorkerThread
 import androidx.lifecycle.MutableLiveData
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
+import io.github.muntashirakon.adb.UsbChannel
+import io.github.muntashirakon.adb.android.AdbUsb
 import io.github.muntashirakon.adb.LocalServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.osservatorionessuno.qf.AcquisitionRunner
 import org.osservatorionessuno.qf.DeviceInfo
 import org.osservatorionessuno.qf.storage.AcquisitionTransport
+import org.osservatorionessuno.usb.UsbBulkDevice
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -31,6 +34,7 @@ import kotlin.concurrent.Volatile
 private const val TAG = "AdbManager"
 // Time for the target's user to accept the USB debugging prompt.
 private const val USB_AUTH_TIMEOUT_S = 120L
+private val ADB_INTERFACE = UsbBulkDevice.Kind(AdbUsb.ADB_INTERFACE_CLASS, AdbUsb.ADB_INTERFACE_SUBCLASS, AdbUsb.ADB_INTERFACE_PROTOCOL)
 
 class AdbManager(applicationContext: Context) {
     private val executor: ExecutorService = Executors.newFixedThreadPool(3)
@@ -244,7 +248,8 @@ class AdbManager(applicationContext: Context) {
         _adbState.value = AdbState.Connecting
         try {
             adbConnectionManager.setTimeout(USB_AUTH_TIMEOUT_S, TimeUnit.SECONDS)
-            if (!adbConnectionManager.connectUsb(appContext!!, device)) throw IOException("USB connection refused")
+            val channel = UsbChannel(UsbBulkDevice.open(appContext!!, device, ADB_INTERFACE).adb())
+            if (!adbConnectionManager.connectUsb(channel)) throw IOException("USB connection refused")
             remoteConnected(AcquisitionTransport(AcquisitionTransport.USB))
         } catch (t: Throwable) {
             _adbState.value = AdbState.ErrorConnect
