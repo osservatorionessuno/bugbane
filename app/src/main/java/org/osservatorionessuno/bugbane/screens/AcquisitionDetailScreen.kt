@@ -47,12 +47,24 @@ import org.osservatorionessuno.bugbane.share.AcquisitionExport
 import org.osservatorionessuno.bugbane.share.exportFileName
 import org.osservatorionessuno.libmvt.common.AlertLevel
 import org.json.JSONObject
+import org.bouncycastle.tsp.TimeStampResponse
+import org.osservatorionessuno.bugbane.timestamp.AcquisitionTimestamper
+import org.osservatorionessuno.bugbane.timestamp.OtsCompleter
+import org.osservatorionessuno.bugbane.timestamp.RevocationCollector
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import androidx.compose.material3.Card
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Row
 import java.io.File
 import java.text.DateFormat
 import java.time.Instant
 import java.util.Date
 import org.osservatorionessuno.bugbane.utils.Utils
-import org.osservatorionessuno.qf.storage.ARCHIVE_FILE
 import org.osservatorionessuno.qf.storage.AcquisitionIndex
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -196,9 +208,9 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
             scope.launch(Dispatchers.IO) {
                 processing = ProcessingState.EXPORTING
                 try {
-                    // Stream the verbatim re-wrap straight into the chosen destination
+                    // Stream the re-wrap, proofs appended, straight into the chosen destination
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        AcquisitionExport.writeTo(File(acquisitionDir, ARCHIVE_FILE), identity, pass, out)
+                        AcquisitionExport.writeTo(acquisitionDir, identity, pass, out)
                     }
                 } finally {
                     identity.destroy()
@@ -228,7 +240,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
             val pass = Utils.generatePassphrase()
             val uri = AcquisitionShareProvider.enqueue(
                 context,
-                File(acquisitionDir, ARCHIVE_FILE),
+                acquisitionDir,
                 identity,
                 pass,
                 exportFileName(acquisitionDir),
@@ -419,6 +431,7 @@ fun AcquisitionDetailScreen(acquisitionDir: File) {
                     text = stringResource(org.osservatorionessuno.bugbane.R.string.acquisition_details_size, Utils.formatBytes(size)),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                 )
+                EvidenceSealCard(acquisitionDir)
                 Button(
                     onClick = { startAnalysis() },
                     enabled = processing == ProcessingState.OFF,
@@ -988,5 +1001,98 @@ private fun ModuleIssues(index: AcquisitionIndex?) {
                 )
             }
         }
+    }
+}
+
+/** One line per proof kind: who issued it and when, pending, or off; hidden for acquisitions without a digest. */
+@Composable
+private fun EvidenceSealCard(acquisitionDir: File) {
+    val context = LocalContext.current
+    var rows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(acquisitionDir) {
+        rows = withContext(Dispatchers.IO) { evidenceRows(context, acquisitionDir) }
+    }
+    if (rows.isEmpty()) return
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.acquisition_seal_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium)
+            )
+            rows.forEach { (label, state) ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        text = state,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun evidenceRows(context: android.content.Context, acquisitionDir: File): List<Pair<String, String>> {
+    val dir = File(acquisitionDir, EVIDENCE_DIR)
+    if (!File(dir, COMMITMENT_FILE).isFile) return emptyList()
+    val wanted = EvidencePrefs.wanted(context)
+    val files = dir.list().orEmpty()
+    val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+    fun pendingOrOff(kind: String) = context.getString(if (kind in wanted) R.string.acquisition_seal_pending else R.string.acquisition_seal_off)
+    return AcquisitionTimestamper.KINDS.map { kind ->
+        val label = context.getString(
+            when (kind) {
+                "webpki" -> R.string.acquisition_seal_webpki
+                "eidas" -> R.string.acquisition_seal_eidas
+                KeyAttestation.KIND -> R.string.acquisition_seal_attestation
+                else -> R.string.acquisition_seal_ots
+            }
+        )
+        val state = if (kind == KeyAttestation.KIND) {
+            val file = File(dir, KeyAttestation.CHAIN_FILE)
+            if (!file.isFile) pendingOrOff(kind).replace(context.getString(R.string.acquisition_seal_pending), context.getString(R.string.acquisition_seal_attestation_unavailable)) else {
+                val chain = runCatching { KeyAttestation.chain(file.readText()) }.getOrDefault(emptyList())
+                val info = KeyAttestation.info(chain)
+                if (info == null) context.getString(R.string.acquisition_seal_attestation_unavailable) else {
+                    val level = context.getString(when (info.securityLevel) { 2 -> R.string.acquisition_seal_strongbox; 1 -> R.string.acquisition_seal_tee; else -> R.string.acquisition_seal_software })
+                    val boot = context.getString(when (info.bootState) { 0 -> R.string.acquisition_seal_boot_verified; 1 -> R.string.acquisition_seal_boot_selfsigned; 2 -> R.string.acquisition_seal_boot_unverified; 3 -> R.string.acquisition_seal_boot_failed; else -> R.string.acquisition_seal_boot_unknown })
+                    val lock = context.getString(if (info.locked == true) R.string.acquisition_seal_locked else R.string.acquisition_seal_unlocked)
+                    val patch = info.osPatchLevel?.let { "%d-%02d".format(it / 100, it % 100) } ?: "?"
+                    val chainOk = context.getString(if (KeyAttestation.chainsTo(chain, KeyAttestation.googleRoots(context))) R.string.acquisition_seal_attestation_chain_ok else R.string.acquisition_seal_attestation_chain_unverified)
+                    val statement = runCatching { File(dir, KeyAttestation.STATEMENT_FILE).readBytes() }.getOrNull()
+                    val signed = statement != null && runCatching { KeyAttestation.signed(statement, File(dir, KeyAttestation.SIGNATURE_FILE).readBytes(), chain.first()) }.getOrDefault(false)
+                    val signedLabel = context.getString(if (signed) R.string.acquisition_seal_attestation_signed else R.string.acquisition_seal_attestation_unsigned)
+                    val identity = statement?.let { runCatching { org.json.JSONObject(String(it)).optString("identity").ifEmpty { null } }.getOrNull() }
+                    listOfNotNull(level, context.getString(R.string.acquisition_seal_boot, boot), context.getString(R.string.acquisition_seal_bootloader, lock), context.getString(R.string.acquisition_seal_patch, patch),
+                        identity?.let { context.getString(R.string.acquisition_seal_key, it.take(16)) }, chainOk, signedLabel).joinToString(", ")
+                }
+            }
+        } else if (kind == AcquisitionTimestamper.OTS) {
+            val height = File(dir, OtsCompleter.COMPLETED_FILE).takeIf { it.isFile }?.let { OtsCompleter.bitcoinHeight(it.readBytes()) }
+            when {
+                height != null -> context.getString(R.string.acquisition_seal_ots_anchored, height)
+                File(dir, AcquisitionTimestamper.OTS_FILE).isFile -> context.getString(R.string.acquisition_seal_ots_pending)
+                else -> pendingOrOff(kind)
+            }
+        } else {
+            val token = AcquisitionTimestamper.usableToken(files, kind)
+            val revoked = files.firstOrNull { it.endsWith(".$kind" + RevocationCollector.REVOKED_SUFFIX) }
+            if (token == null && revoked != null) {
+                context.getString(R.string.acquisition_seal_revoked, revoked.substringBefore('.'), File(dir, revoked).readText().trim().take(10))
+            } else if (token == null) pendingOrOff(kind) else {
+                val bytes = File(dir, token).readBytes()
+                val at = runCatching { TimeStampResponse(bytes).timeStampToken?.timeStampInfo?.genTime }.getOrNull()
+                val issued = context.getString(R.string.acquisition_seal_token, token.substringBefore('.'), at?.let { fmt.format(it.toInstant()) } ?: "?")
+                // Qualified signers are not in the platform store; their status is checked off-device against the EU lists.
+                val chain = when {
+                    kind != "webpki" -> R.string.acquisition_seal_chain_offdevice
+                    AcquisitionTimestamper.chainsToPlatformRoot(bytes) -> R.string.acquisition_seal_chain_ok
+                    else -> R.string.acquisition_seal_chain_unverified
+                }
+                "$issued, ${context.getString(chain)}"
+            }
+        }
+        label to state
     }
 }

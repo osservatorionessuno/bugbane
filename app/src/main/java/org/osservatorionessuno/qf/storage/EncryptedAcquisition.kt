@@ -2,6 +2,10 @@ package org.osservatorionessuno.qf.storage
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
+import org.bouncycastle.util.encoders.Hex
+import org.osservatorionessuno.qf.evidence.DigestData
+import org.osservatorionessuno.qf.evidence.Evidence
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -37,8 +41,13 @@ class EncryptedAcquisitionWriter(
     private val onArtifactOpened: ((path: String) -> Unit)? = null,
     private val onArtifact: ((path: String, bytes: Long, sha256: String?) -> Unit)? = null,
 ) : ArtifactSink {
-    private val writer = AgeZipArchiveWriter(FileOutputStream(File(acquisitionDir, ARCHIVE_FILE)), recipients, onFileKey)
+    private val writer = AgeZipArchiveWriter(FileOutputStream(File(acquisitionDir, ARCHIVE_FILE)), recipients, onFileKey).apply {
+        putStoredEntry(MIMETYPE_FILE, Evidence.MIMETYPE.toByteArray(Charsets.US_ASCII))
+    }
     private val writtenPaths = mutableSetOf<String>()
+    // Every data object the commitment covers: artifacts as hashed, then the manifest and the index.
+    private val objects = mutableListOf<DigestData>()
+    val dataObjects: List<DigestData> get() = objects
     private var indexWritten = false
     private val hashManifest = ByteArrayOutputStream()
     private var hashManifestArchived = false
@@ -46,6 +55,13 @@ class EncryptedAcquisitionWriter(
 
     /** True once a write hit the free-space reserve. */
     val outOfSpace: Boolean get() = guard.tripped
+
+    /** Artifacts the reserve cut short, in order; listed in the manifest with the digest of the bytes actually stored. */
+    val truncatedArtifacts = mutableListOf<String>()
+
+    /** Hex RFC 4998 root over the archive's data objects; null until the index is written. */
+    var commitment: String? = null
+        private set
 
     /** Proactively samples free space, tripping the guard if it is already low. */
     fun refreshOutOfSpace() = guard.checkNow()
@@ -59,10 +75,10 @@ class EncryptedAcquisitionWriter(
         onArtifactOpened?.invoke(name)
         lateinit var stream: DigestingOutputStream
         stream = DigestingOutputStream(writer.putEntry(name, modifiedTime), guard) { sha256 ->
-            // A truncated artifact's hash would be wrong; skip its manifest entry.
-            if (!guard.tripped) {
-                hashManifest.write(ArtifactHashes.formatLine(name, sha256).toByteArray(Charsets.UTF_8))
-            }
+            // Listed even when truncated, so everything in the archive is under the commitment; the index names the truncated ones.
+            hashManifest.write(ArtifactHashes.formatLine(name, sha256).toByteArray(Charsets.UTF_8))
+            objects += DigestData(name, Hex.decode(sha256))
+            if (guard.tripped) truncatedArtifacts += name
             onArtifact?.invoke(name, stream.bytesWritten, sha256.takeUnless { guard.tripped })
         }
         return stream
@@ -89,6 +105,7 @@ class EncryptedAcquisitionWriter(
         check(writtenPaths.add(COMMAND_LOG_FILE)) { "command log already written" }
         DigestingOutputStream(writer.putEntry(COMMAND_LOG_FILE)) { sha256 ->
             hashManifest.write(ArtifactHashes.formatLine(COMMAND_LOG_FILE, sha256).toByteArray(Charsets.UTF_8))
+            objects += DigestData(COMMAND_LOG_FILE, Hex.decode(sha256))
         }.use { it.write(log) }
     }
 
@@ -101,11 +118,14 @@ class EncryptedAcquisitionWriter(
         writer.putEntry(METADATA_FILE).use { it.write(json) }
         indexWritten = true
         index.writeSidecar(acquisitionDir)
+        objects += DigestData(METADATA_FILE, MessageDigest.getInstance("SHA-256").digest(json))
+        commitment = Hex.toHexString(Evidence.root(objects))
     }
 
     private fun archiveHashManifestIfNeeded() {
         if (hashManifestArchived || hashManifest.size() == 0) return
         writer.putEntry(HASHES_FILE).use { hashManifest.writeTo(it) }
+        objects += DigestData(HASHES_FILE, MessageDigest.getInstance("SHA-256").digest(hashManifest.toByteArray()))
         hashManifestArchived = true
     }
 }

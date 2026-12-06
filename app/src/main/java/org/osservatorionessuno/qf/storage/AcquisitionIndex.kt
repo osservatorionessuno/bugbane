@@ -7,7 +7,13 @@ import org.json.JSONObject
 import org.osservatorionessuno.qf.DeviceInfo
 import org.osservatorionessuno.qf.Utils
 
-private const val INDEX_FORMAT_VERSION: Int = 1
+/**
+ * Version of the whole archive format, written into every index: the ZIP layout, the manifest
+ * rules, the commitment rule, the evidence sidecar files and the statement, the export layout.
+ * 1: the 0.3.0 archive, no proofs. 2: the evidence seal (ERS commitment, ASiC-E export, attestation).
+ * Bump it only when a verifier written for the previous number would misread a new archive.
+ */
+const val ARCHIVE_FORMAT: Int = 2
 
 /** How the device was reached; [hotspotSsid] is the per-session network the target saved. */
 data class AcquisitionTransport(val type: String, val hotspotSsid: String? = null) {
@@ -43,6 +49,8 @@ data class AcquisitionIndex(
     // "complete" when both are empty.
     val failedModules: List<String> = emptyList(),
     val skippedModules: List<String> = emptyList(),
+    // Artifacts the free-space reserve cut short; in the archive and the manifest as stored.
+    val truncatedArtifacts: List<String> = emptyList(),
     // Why each failed module failed (exception message).
     val moduleErrors: Map<String, String> = emptyMap(),
     val device: DeviceInfo? = null,
@@ -51,13 +59,14 @@ data class AcquisitionIndex(
     val transport: AcquisitionTransport? = null,
     // Every third-party APK was copied, not only the flagged ones.
     val copyAllApks: Boolean = false,
+    val format: Int = ARCHIVE_FORMAT,
 ) {
     fun displayName(dir: File): String = name ?: device?.label ?: dir.name
 
     fun toJsonObject(): JSONObject {
         val root = JSONObject()
         root.put("uuid", uuid)
-        root.put("format_version", INDEX_FORMAT_VERSION)
+        root.put("format_version", format)
         root.put("status", status)
         root.put("created", created)
         root.put("completed", completed ?: JSONObject.NULL)
@@ -73,6 +82,7 @@ data class AcquisitionIndex(
         adbHostPublicKey?.let { root.put("adb_host_public_key", it) }
         if (failedModules.isNotEmpty()) root.put("failed_modules", JSONArray(failedModules))
         if (skippedModules.isNotEmpty()) root.put("skipped_modules", JSONArray(skippedModules))
+        if (truncatedArtifacts.isNotEmpty()) root.put("truncated_artifacts", JSONArray(truncatedArtifacts))
         if (moduleErrors.isNotEmpty()) root.put("module_errors", JSONObject(moduleErrors))
         device?.let { root.put("device", it.toJsonObject()) }
         name?.let { root.put("name", it) }
@@ -115,6 +125,7 @@ data class AcquisitionIndex(
         fun fromJsonObject(root: JSONObject): AcquisitionIndex {
             return AcquisitionIndex(
                 uuid = root.getString("uuid"),
+                format = root.optInt("format_version", 1),
                 status = root.optString("status", STATUS_COMPLETE),
                 created = root.optString("created", root.optString("started")),
                 completed = root.optString("completed").ifBlank { null },
@@ -127,6 +138,7 @@ data class AcquisitionIndex(
                 adbHostPublicKey = root.optString("adb_host_public_key").ifBlank { null },
                 failedModules = root.optJSONArray("failed_modules").toStringList(),
                 skippedModules = root.optJSONArray("skipped_modules").toStringList(),
+                truncatedArtifacts = root.optJSONArray("truncated_artifacts").toStringList(),
                 moduleErrors = root.optJSONObject("module_errors")?.let { o ->
                     o.keys().asSequence().associateWith { o.optString(it) }
                 } ?: emptyMap(),

@@ -1,5 +1,12 @@
 package org.osservatorionessuno.bugbane.screens
 
+import androidx.compose.material3.Switch
+import org.osservatorionessuno.bugbane.components.AttestationState
+import org.osservatorionessuno.bugbane.components.EVIDENCE_KINDS
+import org.osservatorionessuno.bugbane.components.EvidenceSealFooter
+import org.osservatorionessuno.bugbane.components.EvidenceKindRow
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -141,6 +148,8 @@ fun SettingsScreen() {
         ManageProtectionCard()
         Spacer(modifier = Modifier.height(16.dp))
 
+        EvidenceSealCard()
+        Spacer(modifier = Modifier.height(16.dp))
         RoleCard()
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -515,6 +524,40 @@ private fun ChangeAcquisitionPasswordCard() {
             }
         },
     )
+}
+
+@Composable
+private fun EvidenceSealCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = stringResource(R.string.settings_seal_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_seal_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            EVIDENCE_KINDS.forEach { kind ->
+                SettingsEvidenceRow(kind)
+                if (kind == KeyAttestation.KIND) AttestationState(analyst = SlideshowManager.role() == Role.ANALYST)
+            }
+            EvidenceSealFooter()
+        }
+    }
+}
+
+@Composable
+private fun SettingsEvidenceRow(kind: String) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(EvidencePrefs.isWanted(context, kind)) }
+    EvidenceKindRow(kind, on) { on = it; EvidencePrefs.setWanted(context, kind, it) }
 }
 
 @Composable

@@ -10,7 +10,13 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import org.bouncycastle.util.encoders.Hex
 import org.osservatorionessuno.bugbane.BuildConfig
+import org.osservatorionessuno.bugbane.timestamp.EvidencePrefs
+import org.osservatorionessuno.bugbane.timestamp.KeyAttestation
+import org.osservatorionessuno.bugbane.utils.Role
+import org.osservatorionessuno.bugbane.utils.SlideshowManager
+import org.osservatorionessuno.qf.evidence.Evidence
 import org.osservatorionessuno.cadb.AdbConnectionManager
 import org.osservatorionessuno.qf.modules.Env
 import org.osservatorionessuno.qf.modules.Dumpsys
@@ -35,6 +41,8 @@ import org.osservatorionessuno.qf.storage.InsufficientStorageException
 import org.osservatorionessuno.qf.storage.ACQUISITION_FREE_SPACE_RESERVE_BYTES
 import org.osservatorionessuno.qf.storage.COMMAND_LOG_FILE
 import org.osservatorionessuno.qf.storage.HASHES_FILE
+import org.osservatorionessuno.qf.storage.COMMITMENT_FILE
+import org.osservatorionessuno.qf.storage.EVIDENCE_DIR
 import org.osservatorionessuno.qf.storage.availableAcquisitionBytes
 import android.content.pm.PackageManager
 import java.security.MessageDigest
@@ -422,8 +430,9 @@ class AcquisitionRunner(
                 // Unlike androidqf, written before acquisition.json (the index must be the last entry).
                 runCatching { writer.writeCommandLog(log.toByteArray()) }
                     .onFailure { Log.e(TAG, "Failed to write $COMMAND_LOG_FILE", it) }
-                index = if (cancelled) index.markAsCancelled(completed)
-                    else index.markAsFinished(completed, failedModules, skippedModules, moduleErrors)
+                index = (if (cancelled) index.markAsCancelled(completed)
+                    else index.markAsFinished(completed, failedModules, skippedModules, moduleErrors))
+                    .copy(truncatedArtifacts = writer.truncatedArtifacts.toList())
                 writer.writeIndex(index)
                 output = acquisitionDir
             } catch (io: IOException) {
@@ -432,6 +441,18 @@ class AcquisitionRunner(
             } finally {
                 runCatching { writer.close() }
                     .onFailure { Log.e(TAG, "Failed to close acquisition archive", it) }
+            }
+            // The commitment the timestamp proofs will attest (requested later, once online): the root
+            // over the archive's data objects plus, when the device attests, the statement its key
+            // signed over the archive root, so the timestamps cover the attestation as well.
+            writer.commitment?.let { archiveRoot ->
+                runCatching {
+                    val attested = if (EvidencePrefs.isWanted(context, KeyAttestation.KIND)) {
+                        runCatching { KeyAttestation.attest(acquisitionDir, archiveRoot, identity = SlideshowManager.role() == Role.ANALYST) }.getOrElse { Log.w(TAG, "Attestation failed", it); emptyList() }
+                    } else emptyList()
+                    val root = if (attested.isEmpty()) archiveRoot else Hex.toHexString(Evidence.root(writer.dataObjects + attested))
+                    File(acquisitionDir, EVIDENCE_DIR).apply { mkdirs() }.resolve(COMMITMENT_FILE).writeText(root)
+                }.onFailure { Log.e(TAG, "Failed to write $COMMITMENT_FILE", it) }
             }
 
             // Cache only once the writer is closed: a screen-off during the (long)
