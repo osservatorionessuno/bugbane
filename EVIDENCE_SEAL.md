@@ -16,8 +16,8 @@ export format and the verification procedure.
 | commitment | The same root over the archive's data objects plus the attestation files; equal to the archive root when there is no attestation. Stored as hex in `evidence/ers-root.sha256`; every time proof attests it, so the timestamps cover the attestation too. |
 | proof | A statement, issued by a third party, that the commitment existed at or before a time, or that it was signed by a given app build on a device in a given state. |
 | statement | `evidence/attestation.json`: the archive root, the acquisition id, the target device's identifiers as it reported them over ADB, the app version, the identity key's fingerprint on an analyst's phone, the time. Signed by the acquisition's attestation key and, on an analyst's phone, by the identity key. |
-| attestation key | A key generated in secure hardware for one acquisition, with the SHA-256 of the statement as attestation challenge, deleted after signing. Its chain is a snapshot of the phone at that moment. |
-| identity key | A key generated once in secure hardware on an analyst's phone and kept. Its fingerprint (SHA-256 of its public key) is the same on every acquisition the phone makes. |
+| attestation key | A key generated in secure hardware for one acquisition, with the SHA-256 of the statement as attestation challenge, deleted after signing. Its chain is a snapshot of the phone at that moment. P-384 where the hardware offers it, else P-256; StrongBox before the TEE. |
+| identity key | A key generated once in secure hardware on an analyst's phone and kept. Its fingerprint (SHA-256 of its public key) is the same on every acquisition the phone makes. RSA-3072 where the hardware offers it, else P-384, else P-256: a different problem from the acquisition key's curve, so one cryptanalytic result cannot take both signatures. |
 | sidecar | The plaintext directory `evidence/` next to the archive, holding the commitment and the proofs. |
 | kind | One of the four proof types: `webpki`, `eidas`, `ots`, `attestation`. |
 | pool | The set of RFC 3161 authorities the gateway may use for a kind. |

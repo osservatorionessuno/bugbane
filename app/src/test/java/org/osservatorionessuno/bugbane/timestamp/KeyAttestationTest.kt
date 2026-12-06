@@ -31,6 +31,8 @@ import java.util.Date
 class KeyAttestationTest {
     private val oid = ASN1ObjectIdentifier("1.3.6.1.4.1.11129.2.1.17")
     private fun keys() = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+    private fun keys384() = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+    private fun rsa3072() = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
     private fun pem(c: X509Certificate) = "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(c.encoded) + "\n-----END CERTIFICATE-----\n"
 
     private fun cert(subject: String, keys: KeyPair, issuer: String, signer: KeyPair, extension: ByteArray? = null, ca: Boolean = false): X509Certificate {
@@ -60,7 +62,8 @@ class KeyAttestationTest {
 
     @Test
     fun `the extension nearest the root is parsed and the chain is checked against the anchors`() {
-        val root = keys(); val mid = keys(); val leaf = keys(); val identityKeys = keys()
+        // The acquisition key is P-384 and the identity key RSA-3072, as on a phone whose hardware offers them.
+        val root = keys(); val mid = keys(); val leaf = keys384(); val identityKeys = rsa3072()
         val rootCert = cert("Fake Attestation Root", root, "Fake Attestation Root", root, ca = true)
         // The identity chain is minted once, over a random challenge; its fingerprint goes into every statement.
         val identityMid = cert("Attestation Key", mid, "Fake Attestation Root", root, keyDescription(ByteArray(32) { 5 }), ca = true)
@@ -95,6 +98,9 @@ class KeyAttestationTest {
         assertFalse(KeyAttestation.signed(statement, identitySignature, leafCert), "the other key's signature")
         assertFalse(KeyAttestation.signed(statement + 0x20, signature, leafCert))
         assertEquals(64, KeyAttestation.fingerprint(leafCert).length)
+        assertEquals("SHA384withECDSA", KeyAttestation.signatureAlgorithm(leafCert))
+        assertEquals("SHA384withRSA", KeyAttestation.signatureAlgorithm(identityCert))
+        assertEquals("SHA256withECDSA", KeyAttestation.signatureAlgorithm(midCert))
 
         // For the Python verifier's tests.
         File("/tmp/bugbane-attestation-test.pem").writeText(chainPem)

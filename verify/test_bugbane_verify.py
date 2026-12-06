@@ -157,6 +157,7 @@ def test_attestation_chain_is_parsed_from_the_cert_nearest_the_root_and_verified
     d = r.items[0]["detail"]
     assert "StrongBox" in d and "boot verified" in d and "locked" in d and "2026-11" in d and "Pixel 4a" in d and "genuine Bugbane v10 (test key)" in d
     assert "same key on every acquisition" in r.items[1]["detail"]
+    assert "StrongBox P-384 key" in d and "RSA-3072 key" in r.items[1]["detail"]
     # The forged leaf extension (software level) is ignored; a statement for another root fails; a tampered statement fails
     # the challenge; a signer not pinned is not a release; Google's roots reject the fake root; a missing identity chain fails.
     r2 = v.Report(); v.check_attestation(z, set(z.namelist()), "00" * 32, roots, r2); assert r2.failed

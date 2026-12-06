@@ -35,7 +35,11 @@ import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.AlgorithmParameterSpec
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.RSAKeyGenParameterSpec
 import java.time.Instant
 import java.util.Base64
 
@@ -122,29 +126,49 @@ object KeyAttestation {
     /** The chain of [alias], generated with [challenge] when missing: StrongBox first, then the TEE; device properties when the keystore accepts the request. */
     private fun chain(ks: KeyStore, alias: String, challenge: ByteArray): List<X509Certificate>? =
         ks.getCertificateChain(alias)?.map { it as X509Certificate }
-            ?: listOf(true to true, true to false, false to true, false to false).firstNotNullOfOrNull { (strongBox, props) -> generate(ks, alias, challenge, strongBox, props) }
+            ?: (if (alias == IDENTITY_ALIAS) IDENTITY_KINDS else ACQUISITION_KINDS).firstNotNullOfOrNull { kind ->
+                listOf(true to true, true to false, false to true, false to false).firstNotNullOfOrNull { (strongBox, props) -> generate(ks, alias, challenge, kind, strongBox, props) }
+            }
+
+    /** A key algorithm the keystore may offer; tried in order, each in StrongBox before the TEE. */
+    private class Kind(val algorithm: String, val spec: AlgorithmParameterSpec, val digest: String)
+    private val EC_384 = Kind(KeyProperties.KEY_ALGORITHM_EC, ECGenParameterSpec("secp384r1"), KeyProperties.DIGEST_SHA384)
+    private val EC_256 = Kind(KeyProperties.KEY_ALGORITHM_EC, ECGenParameterSpec("secp256r1"), KeyProperties.DIGEST_SHA256)
+    private val RSA_3072 = Kind(KeyProperties.KEY_ALGORITHM_RSA, RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4), KeyProperties.DIGEST_SHA384)
+    // P-384 or RSA-3072 where the hardware has them, P-256 otherwise (StrongBox only guarantees P-256 and RSA-2048).
+    // The identity key is generated once, so a slow RSA generation is acceptable there and hedges the curve.
+    private val ACQUISITION_KINDS = listOf(EC_384, EC_256)
+    private val IDENTITY_KINDS = listOf(RSA_3072, EC_384, EC_256)
 
     /** The attestation files present in [evidenceDir], as the data objects they are in the export. */
     fun dataObjects(evidenceDir: File): List<DigestData> =
         FILES.map { File(evidenceDir, it) }.filter { it.isFile }.map { DigestData("META-INF/$EVIDENCE_DIR/${it.name}", sha256(it.readBytes())) }
 
-    private fun generate(ks: KeyStore, alias: String, challenge: ByteArray, strongBox: Boolean, props: Boolean): List<X509Certificate>? = runCatching {
+    private fun generate(ks: KeyStore, alias: String, challenge: ByteArray, kind: Kind, strongBox: Boolean, props: Boolean): List<X509Certificate>? = runCatching {
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setAlgorithmParameterSpec(kind.spec)
+            .setDigests(kind.digest)
             .setAttestationChallenge(challenge)
             .apply {
+                if (kind.algorithm == KeyProperties.KEY_ALGORITHM_RSA) setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
                 if (strongBox) setIsStrongBoxBacked(true)
                 if (props && Build.VERSION.SDK_INT >= 31) setDevicePropertiesAttestationIncluded(true)
             }
             .build()
-        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
+        KeyPairGenerator.getInstance(kind.algorithm, "AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
         ks.getCertificateChain(alias).map { it as X509Certificate }
     }.getOrNull()
 
+    /** The JCA signature algorithm matching [leaf]'s key: SHA-384 with RSA or P-384, SHA-256 with P-256. */
+    fun signatureAlgorithm(leaf: X509Certificate): String = when (val pub = leaf.publicKey) {
+        is RSAPublicKey -> "SHA384withRSA"
+        is ECPublicKey -> if (pub.params.curve.field.fieldSize > 256) "SHA384withECDSA" else "SHA256withECDSA"
+        else -> "SHA256withECDSA"
+    }
+
     /** Detached CMS SignedData over [statement] by [key], naming [leaf] but not embedding it: the verifier takes the signer from the chain. */
     fun sign(statement: ByteArray, key: PrivateKey, leaf: X509Certificate): ByteArray {
-        val signer = JcaContentSignerBuilder("SHA256withECDSA").build(key)
+        val signer = JcaContentSignerBuilder(signatureAlgorithm(leaf)).build(key)
         val gen = CMSSignedDataGenerator().apply { addSignerInfoGenerator(JcaSignerInfoGeneratorBuilder(JcaDigestCalculatorProviderBuilder().build()).build(signer, leaf)) }
         return gen.generate(CMSProcessableByteArray(statement), false).encoded
     }

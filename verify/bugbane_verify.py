@@ -590,8 +590,8 @@ def check_attestation(z, names, archive_root, attestation_roots, report):
         build = "Bugbane v%d from an UNKNOWN signer %s, not a release build" % (versions[BUGBANE_PACKAGE], (info["signer_digests"] or ["?"])[0][:16])
     else:
         build = "UNKNOWN app %s" % (", ".join("%s v%d" % p for p in info["packages"]) or "?")
-    summary = "%s, boot %s, bootloader %s, patch %s, model %s; %s" % (
-        SECURITY.get(info["security_level"], "?"), BOOT.get(info["boot_state"], "?"), "locked" if info["locked"] else "unlocked",
+    summary = "%s %s key, boot %s, bootloader %s, patch %s, model %s; %s" % (
+        SECURITY.get(info["security_level"], "?"), key_kind(chain[0]), BOOT.get(info["boot_state"], "?"), "locked" if info["locked"] else "unlocked",
         "%d-%02d" % (patch // 100, patch % 100) if patch else "?", info["model"] or "?", build)
     if not shutil.which("openssl"):
         report.skip("attestation", summary + "; signature and chain not checked (openssl not on PATH)")
@@ -631,13 +631,25 @@ def check_attestation(z, names, archive_root, attestation_roots, report):
     elif iinfo is None or iinfo["security_level"] == 0:
         report.fail("identity", "key %s is not in secure hardware" % identity[:16])
     else:
-        report.ok("identity", "key %s signed the statement; the same key on every acquisition from this phone and app install" % identity[:16])
+        report.ok("identity", "%s key %s signed the statement; the same key on every acquisition from this phone and app install" % (key_kind(ichain[0]), identity[:16]))
 
 
 def x509_public_key(der):
     """The SubjectPublicKeyInfo of a certificate, DER."""
     from asn1crypto import x509
     return x509.Certificate.load(der)["tbs_certificate"]["subject_public_key_info"].dump()
+
+
+def key_kind(der):
+    """'P-256', 'P-384', 'RSA-3072'... for a certificate's key."""
+    from asn1crypto import x509
+    spki = x509.Certificate.load(der)["tbs_certificate"]["subject_public_key_info"]
+    algo = spki["algorithm"]["algorithm"].native
+    if algo == "rsa":
+        return "RSA-%d" % spki["public_key"].parsed["modulus"].native.bit_length()
+    if algo == "ec":
+        return {"secp256r1": "P-256", "secp384r1": "P-384", "secp521r1": "P-521"}.get(spki["algorithm"]["parameters"].native, "EC")
+    return algo
 
 
 def default_ca_file():
