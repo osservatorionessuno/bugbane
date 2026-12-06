@@ -49,9 +49,13 @@ internal object AgeFormat {
     private val b64e = Base64.getEncoder().withoutPadding()
     private val b64d = Base64.getDecoder()
 
-    private fun b64decode(s: String): ByteArray =
-        try { b64d.decode(s + "=".repeat((4 - s.length % 4) % 4)) }
-        catch (e: IllegalArgumentException) { throw AgeFormatException("invalid base64") }
+    private fun b64decode(s: String): ByteArray {
+        val bytes = try { b64d.decode(s + "=".repeat((4 - s.length % 4) % 4)) }
+            catch (e: IllegalArgumentException) { throw AgeFormatException("invalid base64") }
+        // spec: non-canonical encodings (stray trailing bits, padding) are rejected.
+        if (b64e.encodeToString(bytes) != s) throw AgeFormatException("non-canonical base64")
+        return bytes
+    }
 
     /** Parse the header, leaving [input] positioned at the first payload byte (the nonce). */
     fun parse(input: InputStream): ParsedHeader {

@@ -242,6 +242,15 @@
     <string name="acquisition_identity_lost_message">Your screen lock was removed, so Android erased the key protecting your acquisitions; they can no longer be decrypted.\n\nReset protection to keep using Bugbane. The old acquisitions will be removed.</string>
     <string name="acquisition_identity_lost_reset">Reset protection</string>
 
+    <string name="acquisition_pq_migration_title">Upgrade acquisition encryption</string>
+    <string name="acquisition_pq_migration_message">Bugbane now protects acquisitions with post-quantum encryption (ML-KEM-768 + X25519). The upgrade creates the new key and re-encrypts the keys of your existing acquisitions to it. Until then, new acquisitions keep using the old key.</string>
+    <string name="acquisition_pq_migration_upgrade">Upgrade</string>
+    <string name="acquisition_pq_migration_later">Later</string>
+    <string name="acquisition_pq_migration_running">Upgrading, keep the app open…</string>
+    <string name="acquisition_pq_migration_failed">The upgrade did not complete. It resumes the next time you try.</string>
+    <string name="settings_pq_migration_pending">Finish the encryption upgrade before changing how acquisitions are protected.</string>
+    <string name="acquisition_pq_migration_wait_acquisition">Wait for the running acquisition to finish first.</string>
+
     <!-- Re-establish protection (onboarding chooser + post-invalidation recovery) -->
     <string name="protection_recovery_description">Set up protection again to keep using Bugbane: add a screen lock, or set an acquisition password that survives a lock removal.</string>
     <string name="protection_set_screen_lock">Set a screen lock</string>

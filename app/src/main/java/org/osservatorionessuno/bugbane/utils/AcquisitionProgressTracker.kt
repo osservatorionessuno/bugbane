@@ -76,6 +76,10 @@ object AcquisitionProgressTracker {
     private val _pendingAcquisition = MutableStateFlow<File?>(null)
     val pendingAcquisition: StateFlow<File?> = _pendingAcquisition.asStateFlow()
 
+    /** True from [start] until the runner reports onFinished, including on cancel. */
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     /**
      * Names of modules that failed in the last acquisition. Non-null until the
      * UI dismisses the error; while set, the acquisition view is not opened.
@@ -105,6 +109,7 @@ object AcquisitionProgressTracker {
         _pendingAcquisition.value = null
         _failedModules.value = null
         _skippedForSpace.value = null
+        _running.value = true
 
         adbManager.runQuickForensics(baseDir, copyAllApks, object : AcquisitionRunner.ProgressListener {
             override fun onModuleStart(name: String, completed: Int, total: Int) {
@@ -163,6 +168,7 @@ object AcquisitionProgressTracker {
             override fun isCancelled(): Boolean = adbManager.isQuickForensicsCancelled
 
             override fun onFinished(cancelled: Boolean, output: File?) {
+                _running.value = false
                 HotspotManager.stop()
                 ScanInBackgroundNotifier.clear(appContext as android.app.Application)
                 if (cancelled || output == null) return

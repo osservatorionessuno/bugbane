@@ -1,18 +1,18 @@
 package org.osservatorionessuno.qf.crypto.age
 
-import kage.Age as KageAge
-import kage.crypto.scrypt.ScryptIdentity as KageScryptIdentity
-import kage.crypto.scrypt.ScryptRecipient as KageScryptRecipient
-import kage.crypto.x25519.X25519Identity as KageX25519Identity
-import kage.crypto.x25519.X25519Recipient as KageX25519Recipient
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.osservatorionessuno.qf.crypto.FileRandomAccess
 import org.osservatorionessuno.qf.crypto.tempAgeFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.InflaterInputStream
 
 class AgeTest {
 
@@ -39,9 +39,6 @@ class AgeTest {
         }
     }
 
-    private fun kageDecrypt(bytes: ByteArray, id: kage.Identity): ByteArray =
-        ByteArrayOutputStream().also { KageAge.decryptStream(listOf(id), ByteArrayInputStream(bytes), it) }.toByteArray()
-
     @Test
     fun `round-trip at every chunk boundary, plus random access`() {
         val pass = "hunter2".toByteArray()
@@ -61,30 +58,102 @@ class AgeTest {
     }
 
     @Test
-    fun `interop X25519 both directions against kage (the age-CLI-proven reference)`() {
-        val secret = ByteArray(32) { (it + 1).toByte() }
-        val pub = AgePrimitives.x25519Base(secret)
-        val kageId = KageX25519Identity(secret, pub)
+    fun `mlkem768x25519 round-trips, and a second identity does not open it`() {
+        val id = MlKem768X25519Identity.generate()
         for (d in payloads) {
-            // ours -> kage
-            assertArrayEquals(d, kageDecrypt(encrypt(listOf(X25519Recipient(pub)), d), kageId), "ours->kage ${d.size}")
-            // kage -> ours
-            val kct = ByteArrayOutputStream()
-            KageAge.encryptStream(listOf(KageX25519Recipient(pub)), ByteArrayInputStream(d), kct)
-            // copyOf: X25519Identity takes ownership and zeroes its key; secret is shared with kageId here.
-            assertArrayEquals(d, decrypt(kct.toByteArray(), listOf(X25519Identity(secret.copyOf()))), "kage->ours ${d.size}")
+            val ct = encrypt(listOf(id.recipient()), d)
+            assertArrayEquals(d, decrypt(ct, listOf(id)), "size ${d.size}")
+            assertThrows(AgeFormatException::class.java) { decrypt(ct, listOf(MlKem768X25519Identity.generate())) }
+        }
+    }
+
+    // age-encryption.org/testkit (C2SP/CCTV age/testdata): every x25519, scrypt and
+    // hybrid vector; the armored ones are left out (no armor support).
+    @Test
+    fun `CCTV vectors`() {
+        val vectors = File(javaClass.getResource("/cctv-age")!!.toURI()).listFiles()!!.sortedBy { it.name }
+        assertEquals(57, vectors.size)
+        for (f in vectors) {
+            val bytes = f.readBytes()
+            val sep = indexOf(bytes, "\n\n".toByteArray())
+            val header = String(bytes, 0, sep).lines().map { it.substringBefore(": ") to it.substringAfter(": ") }
+            fun value(k: String) = header.first { it.first == k }.second
+            var body = bytes.copyOfRange(sep + 2, bytes.size)
+            if (header.any { it == ("compressed" to "zlib") }) body = InflaterInputStream(ByteArrayInputStream(body)).readBytes()
+            val ids = header.mapNotNull { (k, v) ->
+                when {
+                    k == "passphrase" -> ScryptIdentity(v.toByteArray())
+                    k != "identity" -> null
+                    v.startsWith("AGE-SECRET-KEY-PQ-") -> MlKem768X25519Identity(bech32Data(v))
+                    else -> X25519Identity(bech32Data(v))
+                }
+            }
+            val result = runCatching { decrypt(body, ids) }
+            val error = result.exceptionOrNull()
+            when (val expect = value("expect")) {
+                "success" -> assertEquals(value("payload"), sha256Hex(result.getOrThrow()), f.name)
+                "no match" -> assertEquals("no matching identity for this file", error?.message, f.name)
+                "header failure", "HMAC failure" ->
+                    assertTrue(error is AgeFormatException && error.message != "no matching identity for this file", "${f.name}: $error")
+                else -> error("unhandled expectation $expect")
+            }
         }
     }
 
     @Test
-    fun `interop scrypt both directions against kage`() {
-        val pass = "correct horse battery staple".toByteArray()
-        for (d in payloads) {
-            assertArrayEquals(d, kageDecrypt(encrypt(listOf(ScryptRecipient(pass, logN = 10)), d), KageScryptIdentity(pass)), "ours->kage ${d.size}")
-            val kct = ByteArrayOutputStream()
-            KageAge.encryptStream(listOf(KageScryptRecipient(pass, workFactor = 10)), ByteArrayInputStream(d), kct)
-            assertArrayEquals(d, decrypt(kct.toByteArray(), listOf(ScryptIdentity(pass))), "kage->ours ${d.size}")
+    fun `interop mlkem768x25519 both directions against the age CLI`() {
+        val age = listOf("/opt/homebrew/bin/age", "/usr/local/bin/age", "/usr/bin/age").map(::File).firstOrNull { it.canExecute() }
+        assumeTrue(age != null, "age CLI not installed")
+        val dir = kotlin.io.path.createTempDirectory("bugbane-age-").toFile().also { it.deleteOnExit() }
+        val keyFile = File(dir, "key.txt")
+        val keygen = ProcessBuilder(File(age!!.parentFile, "age-keygen").path, "-pq", "-o", keyFile.path).start()
+        assumeTrue(keygen.waitFor() == 0, "age-keygen has no -pq (age < 1.3)")
+        val lines = keyFile.readLines()
+        val pub = lines.first { it.startsWith("# public key: ") }.removePrefix("# public key: ")
+        val secret = lines.first { it.startsWith("AGE-SECRET-KEY-PQ-") }
+        val data = "stock age pq interop OK\n".toByteArray()
+
+        // ours -> age
+        val ours = File(dir, "ours.age").also { it.writeBytes(encrypt(listOf(MlKem768X25519Recipient(bech32Data(pub))), data)) }
+        assertArrayEquals(data, run(age, "-d", "-i", keyFile.path, ours.path))
+        // age -> ours
+        val plain = File(dir, "plain.txt").also { it.writeBytes(data) }
+        val theirs = File(dir, "theirs.age")
+        run(age, "-e", "-r", pub, "-o", theirs.path, plain.path)
+        assertArrayEquals(data, decrypt(theirs.readBytes(), listOf(MlKem768X25519Identity(bech32Data(secret)))))
+    }
+
+    private fun run(exe: File, vararg args: String): ByteArray {
+        val p = ProcessBuilder(exe.path, *args).redirectErrorStream(false).start()
+        val out = p.inputStream.readBytes()
+        val err = p.errorStream.readBytes()
+        assertEquals(0, p.waitFor(), "${exe.name} ${args.joinToString(" ")}: ${String(err)}")
+        return out
+    }
+
+    /** Bech32 data part (checksum dropped, not verified: test input only). */
+    private fun bech32Data(s: String): ByteArray {
+        val charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+        val lower = s.lowercase()
+        val out = ByteArrayOutputStream()
+        var acc = 0
+        var bits = 0
+        for (c in lower.substring(lower.lastIndexOf('1') + 1).dropLast(6)) {
+            acc = (acc shl 5) or charset.indexOf(c).also { require(it >= 0) { "bad bech32 char $c" } }
+            bits += 5
+            if (bits >= 8) { bits -= 8; out.write((acc shr bits) and 0xFF) }
         }
+        return out.toByteArray()
+    }
+
+    private fun sha256Hex(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+            return i
+        }
+        return -1
     }
 
     @Test
@@ -120,13 +189,4 @@ class AgeTest {
         }
     }
 
-    @Test
-    fun `dump a file for a stock age CLI check`() {
-        System.getProperty("bugbane.dumpAge")?.let { dir ->
-            val secret = AgePrimitives.randomBytes(32)
-            val pub = AgePrimitives.x25519Base(secret)
-            File(dir, "ours.age").writeBytes(encrypt(listOf(X25519Recipient(pub)), "stock age interop OK\n".toByteArray()))
-            File(dir, "ours_id.txt").writeText(KageX25519Identity(secret, pub).encodeToString())
-        }
-    }
 }
