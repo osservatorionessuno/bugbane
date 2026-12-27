@@ -152,4 +152,18 @@ class EncryptedAcquisitionHashesTest {
             assertTrue(writer.outOfSpace)
         }
     }
+    @Test
+    fun `an artifact cut short by the reserve stays in the manifest with the digest of the bytes stored`() {
+        val dir = tempDir()
+        val id = X25519Identity.generate()
+        val writer = EncryptedAcquisitionWriter(dir, listOf(id.recipient()), reserveBytes = Long.MAX_VALUE)
+        writer.refreshOutOfSpace() // the guard samples every few megabytes; trip it now
+        assertThrows<InsufficientStorageException> { writer.useArtifact("big.bin") { it.write(ByteArray(10)) } }
+        assertEquals(listOf("big.bin"), writer.truncatedArtifacts)
+        writer.close()
+
+        val hashes = EncryptedAcquisitionReader(dir, listOf(id)).use { it.readHashes() }
+        assertEquals(mapOf("big.bin" to sha256Hex(ByteArray(0))), hashes!!.toMap())
+    }
+
 }

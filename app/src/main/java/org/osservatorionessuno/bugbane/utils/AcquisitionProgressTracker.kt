@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.osservatorionessuno.bugbane.MainActivity
 import org.osservatorionessuno.bugbane.R
+import org.osservatorionessuno.bugbane.workers.TimestampWorker
 import org.osservatorionessuno.cadb.AdbManager
 import org.osservatorionessuno.qf.AcquisitionRunner
 import org.osservatorionessuno.qf.AcquisitionScanner
@@ -165,6 +166,7 @@ object AcquisitionProgressTracker {
             override fun onFinished(cancelled: Boolean, output: File?) {
                 HotspotManager.stop()
                 ScanInBackgroundNotifier.clear(appContext as android.app.Application)
+                output?.let { TimestampWorker.enqueue(appContext, it) }
                 if (cancelled || output == null) return
                 val failed = _modules.value
                     .filter { it.status == ModuleScanStatus.Error }

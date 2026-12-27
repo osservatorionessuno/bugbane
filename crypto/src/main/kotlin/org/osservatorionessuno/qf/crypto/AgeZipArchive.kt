@@ -8,6 +8,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.Deflater
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.io.IOException
@@ -41,6 +42,19 @@ class AgeZipArchiveWriter(
     // streams, so we never select that level.
     private val zip = ZipOutputStream(ageOut).apply { setLevel(Deflater.BEST_SPEED) }
     private var entryOpen = false
+
+    /** A small entry written uncompressed, as the ASiC `mimetype` marker must be. */
+    fun putStoredEntry(name: String, bytes: ByteArray) {
+        check(!entryOpen) { "previous entry not closed" }
+        zip.putNextEntry(ZipEntry(name).apply {
+            method = ZipEntry.STORED
+            size = bytes.size.toLong()
+            compressedSize = bytes.size.toLong()
+            crc = CRC32().apply { update(bytes) }.value
+        })
+        zip.write(bytes)
+        zip.closeEntry()
+    }
 
     fun putEntry(name: String, modifiedTime: Long? = null): OutputStream {
         // TODO: handle case where previous modules didn't close the entry

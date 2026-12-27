@@ -62,6 +62,7 @@ class IndicatorUpdaterTest {
             val (status, body) = routes[path] ?: (404 to ByteArray(0))
             return BhttpResponse(status, emptyList(), body, emptyList())
         }
+        override fun post(path: String, contentType: String, body: ByteArray): BhttpResponse = get(path)
         override fun <T> getStream(path: String, consume: (Int, java.io.InputStream) -> T): T {
             requested += path
             val (status, body) = routes[path] ?: (404 to ByteArray(0))

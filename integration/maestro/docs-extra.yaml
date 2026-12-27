@@ -10,10 +10,28 @@ appId: org.osservatorionessuno.bugbane
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: screenshots/10-acquisitions
+# The acquisition made by connect-acquire.yaml: its detail screen carries the evidence
+# seal card. On an emulator every kind is off, so the card shows the three kinds as off.
+- tapOn:
+    text: "${s_acquisitions_completed}"
+    index: 0
+- extendedWaitUntil:
+    visible: "${s_acquisition_seal_title}"
+    timeout: 15000
+- takeScreenshot: screenshots/10b-evidence-seal
+- pressKey: Back
 - tapOn: "${s_main_nav_settings}"
 - extendedWaitUntil:
-    visible: "${s_settings_about}"
+    visible: "${s_settings_indicators_title}"
     timeout: 15000
+# The evidence seal card, with one switch per kind, sits below the fold.
+- scrollUntilVisible:
+    element:
+      text: "${s_settings_seal_title}"
+- takeScreenshot: screenshots/10c-settings-evidence-seal
+- scrollUntilVisible:
+    element:
+      text: "${s_settings_about}"
 - tapOn: "${s_settings_about}"
 - waitForAnimationToEnd:
     timeout: 3000

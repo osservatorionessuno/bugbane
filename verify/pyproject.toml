@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bugbane-verify"
+version = "0.1.0"
+description = "Offline verification of Bugbane exports and their timestamp proofs"
+requires-python = ">=3.9"
+license = { text = "GPL-3.0-only" }
+dependencies = ["pyrage", "asn1crypto"]
+
+[project.optional-dependencies]
+full = ["certifi", "opentimestamps-client"]
+
+[project.scripts]
+bugbane-verify = "bugbane_verify:main"
+
+[tool.setuptools]
+py-modules = ["bugbane_verify"]

@@ -3,6 +3,18 @@ package org.osservatorionessuno.qf.storage
 /** SHA-256 manifest for artifacts in an acquisition archive. */
 const val HASHES_FILE: String = "hashes.csv"
 
+/** Plaintext sidecar dir next to the archive: the commitment and the proofs over it. */
+const val EVIDENCE_DIR: String = "evidence"
+
+/**
+ * Hex RFC 4998 hash-tree root over the archive's data objects (every artifact in [HASHES_FILE],
+ * the manifest itself and the index), the value every proof in [EVIDENCE_DIR] attests.
+ */
+const val COMMITMENT_FILE: String = "ers-root.sha256"
+
+/** First entry of the archive, stored: marks it as an ETSI ASiC-E container. */
+const val MIMETYPE_FILE: String = "mimetype"
+
 /*
     Same "path,sha256" format as androidqf's hashes.csv: RFC 4180 quoting
     (as produced by Go's encoding/csv) for paths containing commas, quotes,
