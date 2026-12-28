@@ -1,0 +1,4 @@
+• Acquisitions are encrypted with post-quantum cryptography (ML-KEM-768 + X25519); existing ones are migrated
+• Indicator updates reach the server through a post-quantum OHTTP key
+• USB connections in analyst mode are faster and no longer freeze the app
+• Updated indicators and libraries

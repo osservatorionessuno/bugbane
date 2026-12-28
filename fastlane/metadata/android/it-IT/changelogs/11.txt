@@ -1,0 +1,4 @@
+• Le acquisizioni sono cifrate con crittografia post-quantistica (ML-KEM-768 + X25519); quelle esistenti vengono migrate
+• Gli aggiornamenti degli indicatori raggiungono il server con una chiave OHTTP post-quantistica
+• Le connessioni USB in modalità analista sono più veloci e non bloccano più l'app
+• Indicatori e librerie aggiornati
